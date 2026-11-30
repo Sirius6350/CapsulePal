@@ -713,6 +713,18 @@ class CapsuleViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /** 有步骤的待办：提前进入下一步，其他步骤仍按原定时间进行。 */
+    fun advanceStep(task: Task) {
+        viewModelScope.launch {
+            val next = container.advanceTaskStep(task.id)
+            _message.value = if (next != null) {
+                "已进入下一步：$next"
+            } else {
+                "没能进入下一步，原因已记录在设置页「最近触发记录」"
+            }
+        }
+    }
+
     /** 清单右侧按钮长按：已完成 / 未完成 → 空。 */
     fun restore(task: Task) {
         viewModelScope.launch {
@@ -949,6 +961,14 @@ class CapsuleViewModel(application: Application) : AndroidViewModel(application)
     fun setDualReminder(enabled: Boolean) {
         viewModelScope.launch {
             container.settingsRepository.setDualReminderEnabled(enabled)
+            LiveUpdateService.refresh(getApplication())
+        }
+    }
+
+    /** 有步骤的待办卡片：「继续」是否替换「收到」。 */
+    fun setStepContinueReplacesAck(enabled: Boolean) {
+        viewModelScope.launch {
+            container.settingsRepository.setStepContinueReplacesAck(enabled)
             LiveUpdateService.refresh(getApplication())
         }
     }

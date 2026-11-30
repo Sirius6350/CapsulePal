@@ -492,6 +492,7 @@ class BackupRepository(
         put("mediaSilenceEnabled", settings.mediaSilenceEnabled)
         put("dailyFullXpCount", settings.dailyFullXpCount)
         put("dualReminderEnabled", settings.dualReminderEnabled)
+        put("stepContinueReplacesAck", settings.stepContinueReplacesAck)
         put("ratedCapacityMah", settings.ratedCapacityMah)
         put("batteryCells", settings.batteryCells)
         put("batteryHighFrequencyAlways", settings.batteryHighFrequencyAlways)
@@ -548,6 +549,10 @@ class BackupRepository(
             dualReminderEnabled = json.optBoolean(
                 "dualReminderEnabled",
                 base.dualReminderEnabled
+            ),
+            stepContinueReplacesAck = json.optBoolean(
+                "stepContinueReplacesAck",
+                base.stepContinueReplacesAck
             ),
             ratedCapacityMah = json.optInt("ratedCapacityMah", base.ratedCapacityMah),
             batteryCells = json.optInt("batteryCells", base.batteryCells).coerceIn(0, 2),

@@ -30,6 +30,7 @@ import com.capsulepal.app.domain.ReminderPolicy
 import com.capsulepal.app.domain.ReminderTrace
 import com.capsulepal.app.domain.SignalType
 import com.capsulepal.app.domain.SystemSignal
+import com.capsulepal.app.domain.TaskStepSchedule
 import com.capsulepal.app.domain.TimeUtils
 import com.capsulepal.app.domain.TriggerEngine
 import com.capsulepal.app.domain.TriggerSuggestion
@@ -515,6 +516,56 @@ class AppContainer(context: Context) {
         scheduler.cancelTask(task.id)
         notifications.cancelReminder(task.id)
         LiveUpdateService.refresh(appContext)
+    }
+
+    /**
+     * 有步骤的待办点「继续」：把当前步骤提前记为完成并切到下一步。
+     * 只记录手动推进的位置，不移动其他步骤的原定时间；最后一步点继续后进入普通倒计时。
+     */
+    suspend fun advanceTaskStep(taskId: Long): String? {
+        val task = taskRepository.task(taskId) ?: return null
+        val now = System.currentTimeMillis()
+        val label = task.title.ifBlank { "待办" }
+        // 允许“提前开始”的待办（状态已是进行中但还没到原定开始时间）继续推进；
+        // 只有准备阶段（状态仍是 PREPARE_WINDOW 且未到开始时间）才不允许。
+        val started = task.status == TaskStatus.IN_PROGRESS || now >= task.startMillis
+        if (!task.isOpen || !started || now >= task.endMillis) {
+            ReminderTrace.record(label, "继续失败：当前不在进行中", false)
+            return null
+        }
+        if (task.status != TaskStatus.IN_PROGRESS) {
+            taskRepository.setStatus(taskId, TaskStatus.IN_PROGRESS)
+        }
+        val spans = TaskStepSchedule.spans(task)
+        val current = TaskStepSchedule.progress(task, now).current
+        if (spans.isEmpty() || current == null) {
+            ReminderTrace.record(label, "继续失败：已经到最后一步之后", false)
+            return null
+        }
+        val next = current.index + 1
+        val rows = taskRepository.setStepCursor(taskId, next, now)
+        // 读完再写一次，确认推进确实落库；顺便暴露 id 不匹配之类的问题。
+        val readBack = taskRepository.task(taskId)
+        if (rows <= 0 ||
+            readBack?.stepCursorIndex != next ||
+            readBack?.stepCursorAtMillis != now
+        ) {
+            ReminderTrace.record(
+                label,
+                "继续失败：步骤进度未写入（rows=$rows, cursor=${readBack?.stepCursorIndex}）",
+                false
+            )
+            return null
+        }
+        LiveUpdateService.refresh(appContext)
+        val nextTitle = spans.getOrNull(next)?.step?.title
+        return if (nextTitle != null) {
+            ReminderTrace.record(label, "已进入下一步：$nextTitle", true)
+            nextTitle
+        } else {
+            ReminderTrace.record(label, "所有步骤已完成，进入收尾倒计时", true)
+            "收尾倒计时"
+        }
     }
 
     /** 点“收到”：不改任务状态，只让这一项不再上岛。 */

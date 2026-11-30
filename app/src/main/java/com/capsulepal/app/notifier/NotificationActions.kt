@@ -45,6 +45,8 @@ object NotificationActions {
     const val ACTION_COMPLETE = "com.capsulepal.app.action.COMPLETE"
     const val ACTION_SKIP = "com.capsulepal.app.action.SKIP"
     const val ACTION_ACK = "com.capsulepal.app.action.ACK"
+    /** 有步骤的待办：提前进入下一步骤，不改变其他步骤的原定时间。 */
+    const val ACTION_NEXT_STEP = "com.capsulepal.app.action.NEXT_STEP"
     const val ACTION_CHARGE_ACK = "com.capsulepal.app.action.CHARGE_ACK"
     const val ACTION_TEST = "com.capsulepal.app.action.TEST"
     const val ACTION_REMINDER_ACCEPT = "com.capsulepal.app.action.REMINDER_ACCEPT"
@@ -75,6 +77,10 @@ object NotificationActions {
 
     fun skip(context: Context, taskId: Long?): PendingIntent =
         action(context, ACTION_SKIP, 2003, taskId)
+
+    /** 有步骤的待办「继续」：进入下一步，其他步骤仍按原定时间进行。 */
+    fun nextStep(context: Context, taskId: Long?): PendingIntent =
+        action(context, ACTION_NEXT_STEP, 2011, taskId)
 
     fun acknowledge(context: Context, taskId: Long?): PendingIntent =
         action(context, ACTION_ACK, 2004, taskId)

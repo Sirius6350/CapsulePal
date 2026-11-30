@@ -102,6 +102,12 @@ abstract class TaskDao {
     @Query("UPDATE tasks SET status = :status WHERE id = :id")
     abstract suspend fun updateStatus(id: Long, status: String)
 
+    /** 「继续」推进步骤；index=-1、at=0 表示恢复按时间轴自动推进。返回实际更新的行数。 */
+    @Query(
+        "UPDATE tasks SET stepCursorIndex = :index, stepCursorAtMillis = :at WHERE id = :id"
+    )
+    abstract suspend fun updateStepCursor(id: Long, index: Int, at: Long): Int
+
     @Query("SELECT awardedXp FROM tasks WHERE id = :id")
     abstract suspend fun awardedXp(id: Long): Int?
 
@@ -110,8 +116,8 @@ abstract class TaskDao {
 
     /** 「立即开始」：把待办挪到今天此刻，并进入进行中。 */
     @Query(
-        "UPDATE tasks SET epochDay = :epochDay, startMinute = :startMinute, status = :status " +
-            "WHERE id = :id"
+        "UPDATE tasks SET epochDay = :epochDay, startMinute = :startMinute, status = :status, " +
+            "stepCursorIndex = -1, stepCursorAtMillis = 0 WHERE id = :id"
     )
     abstract suspend fun reanchorToNow(
         id: Long,
@@ -121,7 +127,10 @@ abstract class TaskDao {
     )
 
     /** 「挪到以后」：只改日期并回到待开始，时间、步骤与重复规则保持不变。 */
-    @Query("UPDATE tasks SET epochDay = :epochDay, status = :status WHERE id = :id")
+    @Query(
+        "UPDATE tasks SET epochDay = :epochDay, status = :status, " +
+            "stepCursorIndex = -1, stepCursorAtMillis = 0 WHERE id = :id"
+    )
     abstract suspend fun moveToDay(id: Long, epochDay: Long, status: String)
 
     @Query("UPDATE tasks SET seriesId = :seriesId WHERE id = :id")

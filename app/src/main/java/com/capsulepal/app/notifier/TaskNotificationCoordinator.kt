@@ -184,7 +184,7 @@ class TaskNotificationCoordinator(
             }
         }
 
-        val liveNotification = liveNotifier.build(content)
+        val liveNotification = liveNotifier.build(content, settings.stepContinueReplacesAck)
         val validation = liveNotifier.validate(liveNotification)
         _lastValidation.value = validation
         // 只有真正上岛时才需要第二条普通通知；降级通知本身就是提醒。
@@ -213,7 +213,11 @@ class TaskNotificationCoordinator(
         return if (validation.eligible) {
             NotificationPlan.Live(liveNotification, content, refreshMillis)
         } else {
-            NotificationPlan.Fallback(fallbackNotifier.build(content), content, refreshMillis)
+            NotificationPlan.Fallback(
+                fallbackNotifier.build(content, settings.stepContinueReplacesAck),
+                content,
+                refreshMillis
+            )
         }
     }
 

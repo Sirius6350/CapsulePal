@@ -23,8 +23,8 @@ android {
         applicationId = "com.capsulepal.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 145
-        versionName = "1.3.0"
+        versionCode = 149
+        versionName = "1.3.1"
         vectorDrawables { useSupportLibrary = true }
     }
 

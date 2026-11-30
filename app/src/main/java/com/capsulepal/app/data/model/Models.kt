@@ -93,6 +93,17 @@ data class Task(
     val status: TaskStatus = TaskStatus.IDLE,
     val note: String = "",
     val steps: List<TaskStep> = emptyList(),
+    /**
+     * 用户点「继续」手动推进到的步骤下标。
+     * -1 表示没有手动推进，当前步骤完全按时间轴决定；
+     * 有效步骤 = max(时间所在步, 本值)，因此提前推进不会改变其他步骤的原定时间。
+     */
+    val stepCursorIndex: Int = -1,
+    /**
+     * 手动推进时的锚点时间。步骤从此刻起依次按各自设定时长计时，
+     * 最后剩余的时间进入无步骤尾巴。0 表示没有手动推进。
+     */
+    val stepCursorAtMillis: Long = 0L,
     val repeat: RepeatRule = RepeatRule.ONCE,
     val repeatDays: Set<DayOfWeek> = emptySet(),
     /** 「连续 n 天」的总天数（含起始日）；其他重复规则为 0。 */
@@ -304,6 +315,11 @@ data class AppSettings(
     val acknowledgedTaskId: Long = 0L,
     /** 上岛之外再发一条普通通知。 */
     val dualReminderEnabled: Boolean = false,
+    /**
+     * 有步骤的待办上岛时，用「继续」替换「收到」，保证三个按钮都能显示。
+     * 关闭后不显示「继续」，回到 完成 / 跳过 / 收到；App 内待办卡不受影响。
+     */
+    val stepContinueReplacesAck: Boolean = true,
     /** 额定容量（mAh）；0 表示自动读取系统设计容量，读不到时回落 5000。 */
     val ratedCapacityMah: Int = 0,
     /** 电池芯数：0 自动，1 单芯，2 双芯（系统只上报单芯容量时按双芯校正）。 */

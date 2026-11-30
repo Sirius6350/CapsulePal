@@ -62,6 +62,7 @@ class SettingsRepository(context: Context) {
                 ),
                 acknowledgedTaskId = prefs[Keys.ACK_TASK] ?: 0L,
                 dualReminderEnabled = prefs[Keys.DUAL_REMINDER] ?: false,
+                stepContinueReplacesAck = prefs[Keys.STEP_CONTINUE_REPLACES_ACK] ?: true,
                 ratedCapacityMah = prefs[Keys.RATED_CAPACITY] ?: 0,
                 batteryCells = (prefs[Keys.BATTERY_CELLS] ?: 0).coerceIn(0, 2),
                 batteryHighFrequencyAlways = prefs[Keys.BATTERY_HIGH_FREQ] ?: false,
@@ -192,6 +193,10 @@ class SettingsRepository(context: Context) {
 
     suspend fun setDualReminderEnabled(enabled: Boolean) {
         dataStore.edit { it[Keys.DUAL_REMINDER] = enabled }
+    }
+
+    suspend fun setStepContinueReplacesAck(enabled: Boolean) {
+        dataStore.edit { it[Keys.STEP_CONTINUE_REPLACES_ACK] = enabled }
     }
 
     /** 0 表示恢复自动读取系统设计容量。 */
@@ -470,6 +475,7 @@ class SettingsRepository(context: Context) {
         val DAILY_FULL_XP = intPreferencesKey("daily_full_xp")
         val ACK_TASK = longPreferencesKey("acknowledged_task_id")
         val DUAL_REMINDER = booleanPreferencesKey("dual_reminder_enabled")
+        val STEP_CONTINUE_REPLACES_ACK = booleanPreferencesKey("step_continue_replaces_ack")
         val RATED_CAPACITY = intPreferencesKey("rated_capacity_mah")
         val BATTERY_CELLS = intPreferencesKey("battery_cells")
         val BATTERY_HIGH_FREQ = booleanPreferencesKey("battery_high_frequency_always")
@@ -536,6 +542,7 @@ class SettingsRepository(context: Context) {
             prefs[Keys.MEDIA_SILENCE] = settings.mediaSilenceEnabled
             prefs[Keys.DAILY_FULL_XP] = settings.dailyFullXpCount
             prefs[Keys.DUAL_REMINDER] = settings.dualReminderEnabled
+            prefs[Keys.STEP_CONTINUE_REPLACES_ACK] = settings.stepContinueReplacesAck
             prefs[Keys.RATED_CAPACITY] = settings.ratedCapacityMah
             prefs[Keys.BATTERY_CELLS] = settings.batteryCells.coerceIn(0, 2)
             // 极客体验期间备份里的旧值也不能把 1 秒采样关掉。

@@ -87,6 +87,7 @@ import com.capsulepal.app.data.model.UpcomingTask
 import com.capsulepal.app.data.repo.InstantTodo
 import com.capsulepal.app.domain.DailyRollup
 import com.capsulepal.app.domain.HolidayProvider
+import com.capsulepal.app.domain.TaskStepSchedule
 import com.capsulepal.app.domain.TimeUtils
 import com.capsulepal.app.domain.TriggerSuggestion
 import com.capsulepal.app.partner.PartnerAppearance
@@ -210,7 +211,8 @@ fun TodayScreen(
                             active = active,
                             onStart = { vm.startNow(active.task, TaskPhase.IN_PROGRESS) },
                             onComplete = { vm.complete(active.task) },
-                            onSkip = { vm.skip(active.task) }
+                            onSkip = { vm.skip(active.task) },
+                            onAdvance = { vm.advanceStep(active.task) }
                         )
                         instantTodo != null -> Unit
                         next != null -> NextCard(
@@ -861,13 +863,20 @@ private fun ActiveCard(
     active: ActiveTask,
     onStart: () -> Unit,
     onComplete: () -> Unit,
-    onSkip: () -> Unit
+    onSkip: () -> Unit,
+    onAdvance: () -> Unit
 ) {
     val now = rememberNow(1_000L)
     val remaining = active.remainingMillis(now)
     val progress = active.progress(now)
     val isPrepare = active.phase == TaskPhase.PREPARE
     val accent = MaterialTheme.colorScheme.onPrimaryContainer
+    // 进行中且有步骤时，卡片显示当前步骤并给出「继续」。
+    val currentStep = if (isPrepare) {
+        null
+    } else {
+        TaskStepSchedule.progress(active.task, now).current
+    }
 
     SoftCard(
         color = MaterialTheme.colorScheme.primaryContainer
@@ -927,6 +936,15 @@ private fun ActiveCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = accent.copy(alpha = 0.7f)
                 )
+                if (currentStep != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "当前步骤：${currentStep.step.title} · 还剩 " +
+                            TimeUtils.formatMinutesRounded(currentStep.endMillis - now),
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = accent
+                    )
+                }
             }
             Spacer(Modifier.width(8.dp))
             ProgressRing(
@@ -962,10 +980,19 @@ private fun ActiveCard(
                 color = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary
             )
+            if (currentStep != null) {
+                CapsuleButton(
+                    text = "继续",
+                    onClick = onAdvance,
+                    modifier = Modifier.weight(0.55f),
+                    filled = false,
+                    color = accent
+                )
+            }
             CapsuleButton(
                 text = "跳过",
                 onClick = onSkip,
-                modifier = Modifier.weight(0.6f),
+                modifier = Modifier.weight(0.55f),
                 filled = false,
                 color = accent
             )

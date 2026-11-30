@@ -116,6 +116,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 when (intent.action) {
                     NotificationActions.ACTION_COMPLETE -> app.container.completeTask(task)
                     NotificationActions.ACTION_SKIP -> app.container.skipTask(task)
+                    NotificationActions.ACTION_NEXT_STEP ->
+                        app.container.advanceTaskStep(taskId)
                 }
             } finally {
                 pending.finish()

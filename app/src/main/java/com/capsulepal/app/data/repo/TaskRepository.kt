@@ -17,6 +17,7 @@ import com.capsulepal.app.data.model.TaskCategory
 import com.capsulepal.app.data.model.TaskDraft
 import com.capsulepal.app.data.model.TaskGroup
 import com.capsulepal.app.data.model.TaskStatus
+import com.capsulepal.app.data.model.TaskStep
 import com.capsulepal.app.data.model.TemplateBlock
 import com.capsulepal.app.data.model.TemplateType
 import com.capsulepal.app.domain.HolidayProvider
@@ -144,6 +145,14 @@ class TaskRepository(
     private fun seriesDaysSignature(task: Task): String =
         task.repeatDays.sortedBy { it.value }.joinToString(",") { it.value.toString() }
 
+    /** 编辑时判断步骤是否真的变了（只比较内容，不比较每次重建的 id）。 */
+    private fun sameSteps(a: List<TaskStep>, b: List<TaskStep>): Boolean {
+        if (a.size != b.size) return false
+        return a.indices.all {
+            a[it].title == b[it].title && a[it].durationMinutes == b[it].durationMinutes
+        }
+    }
+
     /**
      * 启动时修复旧版本编辑拆散的系列关系：
      * 把 seriesId 为 0 的重复待办重新挂回原系列，并把计划归属同步到整条系列。
@@ -196,10 +205,22 @@ class TaskRepository(
                 existing.durationMinutes != task.durationMinutes ||
                 existing.prepareMinutes != task.prepareMinutes
             )
+        // 步骤或时间轴变了，之前「继续」手动推进的位置就失效了；其余编辑保留进度。
+        val stepsChanged = existing != null && !sameSteps(existing.steps, task.steps)
+        val stepCursor = when {
+            existing == null -> -1
+            stepsChanged || scheduleChanged -> -1
+            else -> existing.stepCursorIndex
+        }
+        val stepCursorAt = if (stepCursor >= 0) existing?.stepCursorAtMillis ?: 0L else 0L
         val saved = if (scheduleChanged && existingStatus == TaskStatus.PREPARE_WINDOW) {
-            task.copy(status = TaskStatus.IDLE)
+            task.copy(
+                status = TaskStatus.IDLE,
+                stepCursorIndex = stepCursor,
+                stepCursorAtMillis = stepCursorAt
+            )
         } else {
-            task
+            task.copy(stepCursorIndex = stepCursor, stepCursorAtMillis = stepCursorAt)
         }
         val id = taskDao.upsert(saved)
         // 计划归属再显式写一次：新增 / 编辑后都能被计划详情稳定查到，0 表示移出计划。
@@ -292,7 +313,9 @@ class TaskRepository(
                     groupId = template.groupId,
                     planId = template.planId,
                     kind = template.kind,
-                    steps = template.steps.map { it.copy(id = 0L) }
+                    steps = template.steps.map { it.copy(id = 0L) },
+                    stepCursorIndex = -1,
+                    stepCursorAtMillis = 0L
                 )
             )
         }
@@ -411,7 +434,22 @@ class TaskRepository(
 
     suspend fun setStatus(id: Long, status: TaskStatus) {
         taskDao.updateStatus(id, status.name)
+        // 结束 / 放回待开始时清掉「继续」的手动进度，下次进入进行中从第一步重新走。
+        if (status == TaskStatus.IDLE ||
+            status == TaskStatus.COMPLETED ||
+            status == TaskStatus.SKIPPED
+        ) {
+            taskDao.updateStepCursor(id, -1, 0L)
+        }
     }
+
+    /** 「继续」：记录手动推进到的步骤下标与锚点时间；-1/0 表示恢复按时间轴推进。 */
+    suspend fun setStepCursor(id: Long, index: Int, atMillis: Long): Int =
+        taskDao.updateStepCursor(
+            id,
+            index.coerceAtLeast(-1),
+            if (index < 0) 0L else atMillis
+        )
 
     /** 「立即开始」：把这一次挪到今天此刻并进入进行中，不改动同系列其他实例。 */
     suspend fun startAtNow(id: Long, date: LocalDate, startMinute: Int) {
@@ -432,6 +470,12 @@ class TaskRepository(
 
     suspend fun setStatusWithXp(id: Long, status: TaskStatus, awardedXp: Int) {
         taskDao.updateStatusWithXp(id, status.name, awardedXp)
+        if (status == TaskStatus.IDLE ||
+            status == TaskStatus.COMPLETED ||
+            status == TaskStatus.SKIPPED
+        ) {
+            taskDao.updateStepCursor(id, -1, 0L)
+        }
     }
 
     suspend fun delete(id: Long) = taskDao.deleteTask(id)

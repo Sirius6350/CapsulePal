@@ -33,7 +33,9 @@ data class TaskNotificationContent(
     /** 胶囊右侧的短文本（≤7 字符），充电时显示功率。 */
     val shortText: String = "",
     /** 充电会话 id：点“收到”只收起本次充电。 */
-    val sessionId: Long = 0L
+    val sessionId: Long = 0L,
+    /** 有步骤且处于进行中时，卡片显示「继续」按钮，点一下进入下一步。 */
+    val canAdvanceStep: Boolean = false
 )
 
 object NotificationContentFactory {
@@ -128,7 +130,8 @@ object NotificationContentFactory {
                     taskTitle = active.task.title,
                     note = note,
                     // 充电功率优先；未充电时右侧显示当前步骤名，走完步骤后回退待办名。
-                    shortText = powerText.ifBlank { current?.step?.title.orEmpty() }
+                    shortText = powerText.ifBlank { current?.step?.title.orEmpty() },
+                    canAdvanceStep = current != null
                 )
             }
         }

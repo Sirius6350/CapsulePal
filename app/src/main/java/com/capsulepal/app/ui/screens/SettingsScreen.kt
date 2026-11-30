@@ -734,6 +734,16 @@ fun SettingsScreen(
         }
         }
         if (settingsPage == SETTINGS_OTHER) {
+        item {
+            SettingsGroup(title = "上岛按钮") {
+                SettingSwitchRow(
+                    title = "用「继续」替换「收到」",
+                    description = "有步骤的待办上岛时显示 完成 / 跳过 / 继续；步骤全部完成后自动恢复「收到」。关闭后不显示「继续」，回到 完成 / 跳过 / 收到。App 内待办卡始终保留「继续」。",
+                    checked = settings.stepContinueReplacesAck,
+                    onCheckedChange = vm::setStepContinueReplacesAck
+                )
+            }
+        }
         if (settings.version.showTodoPage || settings.version.showPartnerPage) {
             item {
                 SettingsGroup(title = "成长节奏") {

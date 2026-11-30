@@ -36,7 +36,6 @@ data class TaskStepProgress(
 object TaskStepSchedule {
 
     private const val MILLIS_PER_MINUTE = 60_000.0
-    private const val TAIL_TOLERANCE_MILLIS = 500L
 
     fun spans(task: Task): List<TaskStepSpan> {
         val steps = task.steps
@@ -79,23 +78,81 @@ object TaskStepSchedule {
     }
 
     fun progress(task: Task, nowMillis: Long): TaskStepProgress {
-        val spans = spans(task)
-        if (spans.isEmpty()) {
+        val steps = task.steps
+            .filter { it.title.isNotBlank() }
+            .sortedBy { it.order }
+        if (steps.isEmpty()) {
             return TaskStepProgress(null, 0, 0, false, null)
         }
-        val current = spans.firstOrNull { nowMillis >= it.startMillis && nowMillis < it.endMillis }
-        val completed = spans.count { nowMillis >= it.endMillis }
-        val lastEnd = spans.last().endMillis
+
+        // 手动推进过：从锚点开始，剩余步骤各按自己的设定时长依次计时，
+        // 早完成省下的时间不会被塞进下一步，而是汇总到最后一步之后的无步骤尾巴。
+        if (task.stepCursorIndex in 0..steps.size && task.stepCursorAtMillis > 0L) {
+            val anchored = anchoredSpans(task, steps)
+            val effectiveNow = maxOf(nowMillis, task.stepCursorAtMillis)
+            val current = anchored.firstOrNull {
+                effectiveNow >= it.startMillis && effectiveNow < it.endMillis
+            }
+            val lastEnd = anchored.lastOrNull()?.endMillis ?: task.stepCursorAtMillis
+            val tail = current == null &&
+                nowMillis >= lastEnd &&
+                nowMillis < task.endMillis
+            return TaskStepProgress(
+                current = current,
+                completedCount = current?.index ?: steps.size,
+                totalCount = steps.size,
+                tail = tail,
+                nextBoundaryMillis = current?.endMillis
+            )
+        }
+
+        val spans = spans(task)
+        val current = spans.firstOrNull {
+            nowMillis >= it.startMillis && nowMillis < it.endMillis
+        }
+        val lastEnd = spans.lastOrNull()?.endMillis ?: task.startMillis
         val tail = current == null &&
             nowMillis >= lastEnd &&
-            lastEnd < task.endMillis - TAIL_TOLERANCE_MILLIS
-        val nextBoundary = spans.firstOrNull { it.endMillis > nowMillis }?.endMillis
+            nowMillis < task.endMillis
         return TaskStepProgress(
             current = current,
-            completedCount = completed,
+            completedCount = current?.index ?: spans.size,
             totalCount = spans.size,
             tail = tail,
-            nextBoundaryMillis = nextBoundary
+            nextBoundaryMillis = current?.endMillis
         )
+    }
+
+    /**
+     * 点「继续」后的下一个步骤下标。
+     * 返回 totalCount 表示进入最后一步之后的无步骤收尾；-1 表示已经没有下一步。
+     */
+    fun advanceIndex(task: Task, nowMillis: Long): Int {
+        val current = progress(task, nowMillis).current ?: return -1
+        return current.index + 1
+    }
+
+    /**
+     * 以「继续」的点击时刻为锚点，把剩余步骤按各自设定时长重新顺序排开。
+     * 每一步的时长沿用原时间轴上的有效时长（已处理 0 分钟平分与超长压缩）。
+     */
+    private fun anchoredSpans(task: Task, steps: List<TaskStep>): List<TaskStepSpan> {
+        val original = spans(task)
+        var cursor = task.stepCursorAtMillis
+        val result = ArrayList<TaskStepSpan>(steps.size)
+        for (index in task.stepCursorIndex until steps.size) {
+            val duration = (original[index].endMillis - original[index].startMillis)
+                .coerceAtLeast(0L)
+            val start = cursor
+            val end = (start + duration).coerceAtMost(task.endMillis)
+            cursor = end
+            result += TaskStepSpan(
+                step = original[index].step,
+                index = index,
+                startMillis = start,
+                endMillis = end
+            )
+        }
+        return result
     }
 }

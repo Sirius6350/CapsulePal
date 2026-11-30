@@ -13,7 +13,10 @@ class LiveUpdateNotifier(private val context: Context) {
 
     fun channelId(): String = NotificationChannels.TASK_LIVE
 
-    fun build(content: TaskNotificationContent): Notification {
+    fun build(
+        content: TaskNotificationContent,
+        continueReplacesAck: Boolean = true
+    ): Notification {
         val accent = 0xFFE8735A.toInt()
         val charging = content.kind == IslandKind.CHARGING
         val style = NotificationCompat.ProgressStyle()
@@ -68,6 +71,9 @@ class LiveUpdateNotifier(private val context: Context) {
             builder.addAction(0, "跳过", action)
             builder.addAction(0, "收到", action)
         } else if (content.taskId != null) {
+            // 系统最多显示 3 个按钮：有步骤时用「继续」替换「收到」，
+            // 步骤全部走完（canAdvanceStep=false）后自动恢复「收到」。
+            val useContinue = content.canAdvanceStep && continueReplacesAck
             builder.addAction(
                 0, "完成",
                 NotificationActions.complete(context, content.taskId)
@@ -76,10 +82,18 @@ class LiveUpdateNotifier(private val context: Context) {
                 0, "跳过",
                 NotificationActions.skip(context, content.taskId)
             )
-            builder.addAction(
-                0, "收到",
-                NotificationActions.acknowledge(context, content.taskId)
-            )
+            // 第三个位置固定留给「继续」或「收到」。
+            if (useContinue) {
+                builder.addAction(
+                    0, "继续",
+                    NotificationActions.nextStep(context, content.taskId)
+                )
+            } else {
+                builder.addAction(
+                    0, "收到",
+                    NotificationActions.acknowledge(context, content.taskId)
+                )
+            }
         }
 
         return builder.build()

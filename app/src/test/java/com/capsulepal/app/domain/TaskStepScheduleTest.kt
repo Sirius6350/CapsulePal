@@ -100,4 +100,82 @@ class TaskStepScheduleTest {
         val progress = TaskStepSchedule.progress(task, task.startMillis + 2 * 60_000L)
         assertEquals(task.startMillis + 10 * 60_000L, progress.nextBoundaryMillis)
     }
+
+    @Test
+    fun `advance runs each remaining step by its own duration`() {
+        val base = task(
+            durationMinutes = 30,
+            steps = listOf(
+                TaskStep(order = 0, title = "一", durationMinutes = 10),
+                TaskStep(order = 1, title = "二", durationMinutes = 10),
+                TaskStep(order = 2, title = "三", durationMinutes = 10)
+            )
+        )
+        val atFiveMinutes = base.startMillis + 5 * 60_000L
+        val advanced = base.copy(
+            stepCursorIndex = 1,
+            stepCursorAtMillis = atFiveMinutes
+        )
+
+        // 第 5 分钟进入第二步：它只跑自己的 10 分钟，到第 15 分钟结束。
+        val second = TaskStepSchedule.progress(advanced, atFiveMinutes)
+        assertEquals("二", second.current?.step?.title)
+        assertEquals(atFiveMinutes + 10 * 60_000L, second.current?.endMillis)
+
+        // 第 16 分钟自动进入第三步，同样跑自己的 10 分钟，到第 25 分钟结束。
+        val third = TaskStepSchedule.progress(advanced, atFiveMinutes + 11 * 60_000L)
+        assertEquals("三", third.current?.step?.title)
+        assertEquals(atFiveMinutes + 20 * 60_000L, third.current?.endMillis)
+
+        // 第 26 分钟：步骤都跑完，省下的 5 分钟成为无步骤尾巴。
+        val tail = TaskStepSchedule.progress(advanced, atFiveMinutes + 21 * 60_000L)
+        assertNull(tail.current)
+        assertTrue(tail.tail)
+        assertEquals(3, tail.completedCount)
+    }
+
+    @Test
+    fun `advance index walks forward and stops after the last step`() {
+        val base = task(
+            durationMinutes = 30,
+            steps = listOf(
+                TaskStep(order = 0, title = "一", durationMinutes = 10),
+                TaskStep(order = 1, title = "二", durationMinutes = 10),
+                TaskStep(order = 2, title = "三", durationMinutes = 10)
+            )
+        )
+        val atFiveMinutes = base.startMillis + 5 * 60_000L
+
+        assertEquals(1, TaskStepSchedule.advanceIndex(base, atFiveMinutes))
+
+        val atSecond = base.copy(stepCursorIndex = 1, stepCursorAtMillis = atFiveMinutes)
+        assertEquals(2, TaskStepSchedule.advanceIndex(atSecond, atFiveMinutes))
+
+        val atThird = base.copy(stepCursorIndex = 2, stepCursorAtMillis = atFiveMinutes)
+        assertEquals(3, TaskStepSchedule.advanceIndex(atThird, atFiveMinutes))
+
+        val finished = base.copy(stepCursorIndex = 3, stepCursorAtMillis = atFiveMinutes)
+        assertEquals(-1, TaskStepSchedule.advanceIndex(finished, atFiveMinutes))
+    }
+
+    @Test
+    fun `advance never runs past the task end`() {
+        val base = task(
+            durationMinutes = 30,
+            steps = listOf(
+                TaskStep(order = 0, title = "一", durationMinutes = 10),
+                TaskStep(order = 1, title = "二", durationMinutes = 20)
+            )
+        )
+        val atTwentyFive = base.startMillis + 25 * 60_000L
+        val advanced = base.copy(
+            stepCursorIndex = 1,
+            stepCursorAtMillis = atTwentyFive
+        )
+
+        val progress = TaskStepSchedule.progress(advanced, atTwentyFive + 60_000L)
+        assertEquals("二", progress.current?.step?.title)
+        assertEquals(base.endMillis, progress.current?.endMillis)
+        assertFalse(TaskStepSchedule.progress(advanced, base.endMillis).tail)
+    }
 }

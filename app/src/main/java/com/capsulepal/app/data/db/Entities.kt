@@ -48,7 +48,11 @@ data class TaskEntity(
     /** 归属的计划；0 表示不属于任何计划。 */
     @ColumnInfo(defaultValue = "0") val planId: Long = 0L,
     /** 待办来源：NORMAL 待办页 / SCHEDULE 日程页。 */
-    @ColumnInfo(defaultValue = "'NORMAL'") val kind: String = "NORMAL"
+    @ColumnInfo(defaultValue = "'NORMAL'") val kind: String = "NORMAL",
+    /** 「继续」手动推进到的步骤下标；-1 表示按时间轴自动推进。 */
+    @ColumnInfo(defaultValue = "-1") val stepCursorIndex: Int = -1,
+    /** 手动推进的锚点时间：从此处开始剩余步骤依次按各自设定时长计时。 */
+    @ColumnInfo(defaultValue = "0") val stepCursorAtMillis: Long = 0L
 )
 
 @Entity(tableName = "plans")
@@ -150,6 +154,8 @@ fun TaskWithSteps.toDomain(): Task = Task(
             durationMinutes = it.durationMinutes
         )
     },
+    stepCursorIndex = task.stepCursorIndex,
+    stepCursorAtMillis = task.stepCursorAtMillis,
     repeat = runCatching { RepeatRule.valueOf(task.repeatRule) }.getOrDefault(RepeatRule.ONCE),
     repeatDays = task.repeatDays.split(',')
         .mapNotNull { runCatching { DayOfWeek.of(it.trim().toInt()) }.getOrNull() }
@@ -184,7 +190,9 @@ fun Task.toEntity(): TaskEntity = TaskEntity(
     fromTemplate = fromTemplate,
     groupId = groupId,
     planId = planId,
-    kind = kind.name
+    kind = kind.name,
+    stepCursorIndex = stepCursorIndex,
+    stepCursorAtMillis = stepCursorAtMillis
 )
 
 fun PlanEntity.toDomain(): Plan = Plan(

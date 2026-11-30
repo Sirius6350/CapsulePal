@@ -22,7 +22,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         BatterySampleEntity::class,
         AppPowerRecordEntity::class
     ],
-    version = 15,
+    version = 17,
     exportSchema = true
 )
 abstract class CapsuleDatabase : RoomDatabase() {
@@ -233,6 +233,28 @@ abstract class CapsuleDatabase : RoomDatabase() {
             }
         }
 
+        /** v17：记录「继续」的锚点时间，剩余步骤从锚点起各按自己时长依次计时。 */
+        private val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE tasks ADD COLUMN stepCursorAtMillis INTEGER NOT NULL DEFAULT 0"
+                )
+                // 1.4.1 已经推进过的待办没有锚点，升级时以当前时刻为锚点继续，不丢步骤进度。
+                db.execSQL(
+                    "UPDATE tasks SET stepCursorAtMillis = " +
+                        "CAST(strftime('%s','now') AS INTEGER) * 1000 " +
+                        "WHERE stepCursorIndex >= 0"
+                )
+            }
+        }
+
+        /** v16：有步骤的待办支持「继续」提前推进，记录手动推进到的步骤下标。 */
+        private val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tasks ADD COLUMN stepCursorIndex INTEGER NOT NULL DEFAULT -1")
+            }
+        }
+
         /** v9：新增用户自定义分组，待办通过 groupId 归属，0 表示未分组。 */
         private val MIGRATION_8_9 = object : Migration(8, 9) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -307,7 +329,9 @@ abstract class CapsuleDatabase : RoomDatabase() {
                     MIGRATION_11_12,
                     MIGRATION_12_13,
                     MIGRATION_13_14,
-                    MIGRATION_14_15
+                    MIGRATION_14_15,
+                    MIGRATION_15_16,
+                    MIGRATION_16_17
                 )
                     .build()
                     .also { instance = it }

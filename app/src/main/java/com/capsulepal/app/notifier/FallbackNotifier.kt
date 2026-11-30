@@ -10,7 +10,7 @@ class FallbackNotifier(private val context: Context) {
 
     private val manager = NotificationManagerCompat.from(context)
 
-    fun build(content: TaskNotificationContent): Notification {
+    fun build(content: TaskNotificationContent, continueReplacesAck: Boolean = true): Notification {
         val builder = NotificationCompat.Builder(context, NotificationChannels.TASK_FALLBACK)
             .setSmallIcon(content.iconRes)
             .setContentTitle(content.title)
@@ -39,6 +39,9 @@ class FallbackNotifier(private val context: Context) {
         } else if (content.taskId != null) {
             builder.addAction(0, "完成", NotificationActions.complete(context, content.taskId))
             builder.addAction(0, "跳过", NotificationActions.skip(context, content.taskId))
+            if (content.canAdvanceStep && continueReplacesAck) {
+                builder.addAction(0, "继续", NotificationActions.nextStep(context, content.taskId))
+            }
         }
 
         return builder.build()
