@@ -4,9 +4,11 @@
 
 **一个完全离线的 Android 时间与电量管家。没有网络权限，没有账号，没有云端。**
 
+[点击跳转下载页](https://gitee.com/Sirius6350/CapsulePal/releases)
+
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](./LICENSE)
 ![No INTERNET](https://img.shields.io/badge/权限-无%20INTERNET-brightgreen.svg)
-![Android](https://img.shields.io/badge/Android-12%2B%20(API%2031)-3ddc84.svg)
+![Android](https://img.shields.io/badge/Android-16%2B%20(API%2036)-3ddc84.svg)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.2-7f52ff.svg)
 
 </div>
@@ -77,7 +79,7 @@ Room + DataStore，数据全部落在应用私有目录。备份是你手动导�
 
 3. 在手机上允许「安装未知来源应用」，点击 APK 安装。
 
-**系统要求**：Android 12（API 31）及以上。
+**系统要求**：Android 16（API 36）及以上。
 
 首次使用建议依次授权：通知、悬浮窗、精确闹钟、电池优化白名单。读取日程、使用情况访问、WiFi 名称属于可选能力，只在对应规则启用时才会请求。
 
