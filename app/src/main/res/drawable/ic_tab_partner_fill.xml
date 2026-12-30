@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 仅填充横向椭圆胶囊主体；眼睛由 ic_tab_partner_detail 以对比色叠在上层 -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M8.4,6.8 H15.6 A5.2,5.2 0 0 1 15.6,17.2 H8.4 A5.2,5.2 0 0 1 8.4,6.8 Z" />
+</vector>

@@ -106,6 +106,7 @@ object CapsuleWidgets {
         val tempC: Float?,
         val chargeCount: Int,
         val tasks: List<Task>,
+        val permanentTasks: List<Task>,
         val instant: InstantTodo?
     )
 
@@ -115,6 +116,10 @@ object CapsuleWidgets {
         val tasks = database.taskDao()
             .getForDay(LocalDate.now().toEpochDay())
             .map { it.toDomain() }
+            .filter { !it.permanent && settings.version.isTaskVisible(it) }
+        val permanentTasks = database.taskDao()
+            .getPermanent()
+            .map { it.toDomain() }
             .filter { settings.version.isTaskVisible(it) }
         val chargeCount = runCatching {
             val todayStart = LocalDate.now().atStartOfDay(ZoneId.systemDefault())
@@ -123,7 +128,7 @@ object CapsuleWidgets {
         }.getOrDefault(0)
         val instant = (context as? CapsuleApp)?.container?.instantTodoRepository?.current()
         val (level, temp) = readBattery(context)
-        return Snapshot(settings, level, temp, chargeCount, tasks, instant)
+        return Snapshot(settings, level, temp, chargeCount, tasks, permanentTasks, instant)
     }
 
     private fun readBattery(context: Context): Pair<Int?, Float?> {
@@ -267,6 +272,7 @@ object CapsuleWidgets {
         snapshot: Snapshot
     ) {
         val tasks = snapshot.tasks
+        // 今日进度仍只按今天时间线上的普通待办计算，避免长期常驻待办稀释进度。
         val total = tasks.size
         val done = tasks.count { it.status == TaskStatus.COMPLETED }
         val percent = if (total > 0) done * 100 / total else 0
@@ -275,6 +281,11 @@ object CapsuleWidgets {
         val nearest = tasks
             .filter { it.isOpen }
             .sortedBy { abs(it.startMillis - now) }
+        // 待完成的常驻待办固定排在待办清单最下面，按重要程度再按创建顺序。
+        val permanentOpen = snapshot.permanentTasks
+            .filter { it.isOpen }
+            .sortedWith(compareByDescending<Task> { it.priority.weight }.thenBy { it.id })
+        val rows = nearest + permanentOpen
 
         ids.forEach { id ->
             val options = runCatching { manager.getAppWidgetOptions(id) }.getOrNull()
@@ -288,14 +299,14 @@ object CapsuleWidgets {
             views.setTextViewText(
                 R.id.widget_todo_empty,
                 when {
-                    total == 0 -> "今天还没有安排"
-                    nearest.isEmpty() -> "今天的待办都完成了"
+                    total == 0 && snapshot.permanentTasks.isEmpty() -> "今天还没有安排"
+                    rows.isEmpty() -> "今天的待办都完成了"
                     else -> ""
                 }
             )
             views.setViewVisibility(
                 R.id.widget_todo_empty,
-                if (nearest.isEmpty()) View.VISIBLE else View.GONE
+                if (rows.isEmpty()) View.VISIBLE else View.GONE
             )
             // 分区点击：点标题或进度条都回到待办页。
             views.setOnClickPendingIntent(
@@ -308,16 +319,20 @@ object CapsuleWidgets {
             )
             // 行数不再写死在布局里，按组件高度动态添加，拉多高就能显示多少条。
             views.removeAllViews(R.id.widget_todo_rows)
-            nearest.take(capacity).forEachIndexed { index, task ->
+            rows.take(capacity).forEachIndexed { index, task ->
                 val row = RemoteViews(context.packageName, R.layout.widget_todo_item)
                 row.setTextViewText(
                     R.id.widget_todo_item_time,
-                    String.format(
-                        Locale.CHINA,
-                        "%02d:%02d",
-                        task.startTime.hour,
-                        task.startTime.minute
-                    )
+                    if (task.permanent) {
+                        "常驻"
+                    } else {
+                        String.format(
+                            Locale.CHINA,
+                            "%02d:%02d",
+                            task.startTime.hour,
+                            task.startTime.minute
+                        )
+                    }
                 )
                 row.setTextViewText(R.id.widget_todo_item_title, task.title)
                 row.setOnClickPendingIntent(

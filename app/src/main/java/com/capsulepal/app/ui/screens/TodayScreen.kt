@@ -1,8 +1,17 @@
 package com.capsulepal.app.ui.screens
 
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -21,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -48,12 +58,15 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
@@ -74,6 +87,7 @@ import com.capsulepal.app.R
 import com.capsulepal.app.data.model.ActiveTask
 import com.capsulepal.app.data.model.CategoryEntry
 import com.capsulepal.app.data.model.Priority
+import com.capsulepal.app.data.model.RepeatRule
 import com.capsulepal.app.data.model.Task
 import com.capsulepal.app.data.model.TaskCategory
 import com.capsulepal.app.data.model.TaskGroup
@@ -121,6 +135,7 @@ fun TodayScreen(
     state: CapsuleUiState,
     suggestion: TriggerSuggestion?,
     onAddTask: () -> Unit,
+    onAddPermanent: () -> Unit = {},
     onEditTask: (Task) -> Unit,
     onOpenSchedule: () -> Unit,
     onOpenSummary: () -> Unit,
@@ -147,6 +162,7 @@ fun TodayScreen(
     )
     val monitor by vm.monitor.collectAsStateWithLifecycle()
     val todo by vm.todoState.collectAsStateWithLifecycle()
+    val permanentTasks by vm.permanentTasks.collectAsStateWithLifecycle()
     val plansState by vm.plansState.collectAsStateWithLifecycle()
     val planTitles = remember(plansState) {
         plansState?.plans?.associate { it.plan.id to it.plan.title }.orEmpty()
@@ -170,7 +186,13 @@ fun TodayScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 116.dp),
+            // 底部安全区要留出右下角「＋」添加按钮的高度（悬浮底栏上方 92~148dp），避免挡住最后几条待办。
+            contentPadding = PaddingValues(
+                start = 20.dp,
+                end = 20.dp,
+                top = 12.dp,
+                bottom = if (showSettingsEntry) 112.dp else 176.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {
@@ -228,6 +250,19 @@ fun TodayScreen(
                             outfit = partnerOutfit
                         )
                     }
+                }
+            }
+            if (state.settings.permanentSectionEnabled) {
+                item(key = "permanent-todos") {
+                    PermanentTodoSection(
+                        tasks = permanentTasks,
+                        highlightTaskId = highlightTaskId,
+                        planTitles = planTitles,
+                        onAdd = onAddPermanent,
+                        onEdit = onEditTask,
+                        onToggle = vm::toggle,
+                        onRestore = vm::restore
+                    )
                 }
             }
             val filter = todo
@@ -460,7 +495,9 @@ fun TodayScreen(
         Surface(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 20.dp, bottom = 24.dp)
+                .navigationBarsPadding()
+                // 有悬浮底栏时把加号抬到底栏上方；极简待办版没有底栏，保持原来的贴底距离。
+                .padding(end = 20.dp, bottom = if (showSettingsEntry) 24.dp else 92.dp)
                 .size(56.dp)
                 .clip(CircleShape)
                 .combinedClickable(
@@ -2025,6 +2062,428 @@ private fun SourceTag(task: Task) {
             .padding(horizontal = 6.dp, vertical = 2.dp)
     )
     Spacer(Modifier.width(6.dp))
+}
+
+/** 常驻待办区：位于「今天的时间线」上方；默认只展示一条，可展开全部。 */
+@Composable
+private fun PermanentTodoSection(
+    tasks: List<Task>,
+    highlightTaskId: Long?,
+    planTitles: Map<Long, String>,
+    onAdd: () -> Unit,
+    onEdit: (Task) -> Unit,
+    onToggle: (Task) -> Unit,
+    onRestore: (Task) -> Unit
+) {
+    if (tasks.isEmpty()) {
+        PermanentAddEntry(onAdd = onAdd)
+        return
+    }
+    val openTasks = remember(tasks) {
+        tasks.filter { it.isOpen }
+            .sortedWith(compareByDescending<Task> { it.priority.weight }.thenBy { it.id })
+    }
+    val doneTasks = remember(tasks) {
+        tasks.filter { !it.isOpen }
+            .sortedWith(compareByDescending<Task> { it.resolvedAtEpochDay }.thenByDescending { it.id })
+    }
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val collapsible = tasks.size > 1
+    var expandedStepIds by remember { mutableStateOf(setOf<Long>()) }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+        label = "permanentChevron"
+    )
+    val noOpenTasks = openTasks.isEmpty()
+
+    SoftCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
+        Column(
+            modifier = Modifier.animateContentSize(
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
+            )
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "常驻待办",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                if (collapsible) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .bounceClick(shape = RoundedCornerShape(12.dp)) { expanded = !expanded }
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (expanded) "收起全部" else "展开全部",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(2.dp))
+                        Icon(
+                            painter = painterResource(R.drawable.ic_ui_chevron_down),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .rotate(chevronRotation)
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .bounceClick(shape = CircleShape, onClick = onAdd),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_ui_add),
+                        contentDescription = "新建常驻待办",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            // 展开后先显示「待完成」分区。
+            AnimatedVisibility(visible = expanded) {
+                Column {
+                    PermanentSectionLabel(text = "待完成", count = openTasks.size)
+                    if (noOpenTasks) {
+                        PermanentEmptyLine(text = "暂无待完成")
+                    }
+                }
+            }
+            openTasks.forEachIndexed { index, task ->
+                key(task.id) {
+                    AnimatedVisibility(
+                        visible = expanded || index == 0,
+                        enter = fadeIn(tween(180)) + expandVertically(tween(240)),
+                        exit = fadeOut(tween(120)) + shrinkVertically(tween(200))
+                    ) {
+                        Column {
+                            PermanentTaskRow(
+                                task = task,
+                                highlighted = task.id == highlightTaskId,
+                                planTitles = planTitles,
+                                stepsExpanded = task.id in expandedStepIds,
+                                onToggleSteps = {
+                                    expandedStepIds = if (task.id in expandedStepIds) {
+                                        expandedStepIds - task.id
+                                    } else {
+                                        expandedStepIds + task.id
+                                    }
+                                },
+                                onEdit = { onEdit(task) },
+                                onToggle = { onToggle(task) },
+                                onRestore = { onRestore(task) }
+                            )
+                            if (expanded && index != openTasks.lastIndex) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 70.dp, end = 16.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 再看「已完成」分区（含已跳过）。
+            AnimatedVisibility(visible = expanded) {
+                Column {
+                    if (!noOpenTasks) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                        )
+                    }
+                    PermanentSectionLabel(text = "已完成", count = doneTasks.size)
+                    if (doneTasks.isEmpty()) {
+                        PermanentEmptyLine(text = "暂无已完成")
+                    }
+                }
+            }
+            doneTasks.forEachIndexed { index, task ->
+                key(task.id) {
+                    AnimatedVisibility(
+                        visible = expanded || (noOpenTasks && index == 0),
+                        enter = fadeIn(tween(180)) + expandVertically(tween(240)),
+                        exit = fadeOut(tween(120)) + shrinkVertically(tween(200))
+                    ) {
+                        Column {
+                            PermanentTaskRow(
+                                task = task,
+                                highlighted = task.id == highlightTaskId,
+                                planTitles = planTitles,
+                                stepsExpanded = task.id in expandedStepIds,
+                                onToggleSteps = {
+                                    expandedStepIds = if (task.id in expandedStepIds) {
+                                        expandedStepIds - task.id
+                                    } else {
+                                        expandedStepIds + task.id
+                                    }
+                                },
+                                onEdit = { onEdit(task) },
+                                onToggle = { onToggle(task) },
+                                onRestore = { onRestore(task) }
+                            )
+                            if (expanded && index != doneTasks.lastIndex) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 70.dp, end = 16.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+    }
+}
+
+/** 开启常驻待办区但一条都没有时，只显示这个创建入口。 */
+@Composable
+private fun PermanentAddEntry(onAdd: () -> Unit) {
+    SoftCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(26.dp))
+            .bounceClick(shape = RoundedCornerShape(26.dp), onClick = onAdd),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 13.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_ui_add),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "新建常驻待办",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "没有时间限制，会一直留在这里直到完成或结束",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Icon(
+                painter = painterResource(R.drawable.ic_ui_chevron_right),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PermanentSectionLabel(text: String, count: Int) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = count.toString(),
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+        )
+    }
+}
+
+@Composable
+private fun PermanentEmptyLine(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+        modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
+    )
+}
+
+@Composable
+private fun PermanentTaskRow(
+    task: Task,
+    highlighted: Boolean,
+    planTitles: Map<Long, String>,
+    stepsExpanded: Boolean,
+    onToggleSteps: () -> Unit,
+    onEdit: () -> Unit,
+    onToggle: () -> Unit,
+    onRestore: () -> Unit
+) {
+    val done = task.status == TaskStatus.COMPLETED
+    val skipped = task.status == TaskStatus.SKIPPED
+    val finished = done || skipped
+    val titleColor = priorityTitleColor(task.priority, finished)
+    val catColor = categoryColor(task.category)
+    val highlightColor by animateColorAsState(
+        targetValue = if (highlighted) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+        } else {
+            Color.Transparent
+        },
+        animationSpec = tween(420),
+        label = "permanentHighlight"
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(highlightColor)
+            .bounceClick(onClick = onEdit)
+            .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(top = 1.dp)
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(catColor.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                painter = painterResource(task.category.iconRes()),
+                contentDescription = task.displayCategory(),
+                tint = catColor,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = task.title,
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontWeight = FontWeight.Medium,
+                        textDecoration = if (finished) TextDecoration.LineThrough else null
+                    ),
+                    color = titleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                val planName = planTitles[task.planId]
+                if (planName != null) {
+                    Spacer(Modifier.width(6.dp))
+                    PlanNameLabel(planName)
+                }
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = permanentTaskMeta(task),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (task.steps.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .bounceClick(shape = RoundedCornerShape(8.dp), onClick = onToggleSteps)
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${task.steps.size} 个步骤",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    Icon(
+                        painter = painterResource(R.drawable.ic_ui_chevron_down),
+                        contentDescription = if (stepsExpanded) "收起步骤" else "展开步骤",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .size(14.dp)
+                            .rotate(if (stepsExpanded) 180f else 0f)
+                    )
+                }
+                AnimatedVisibility(
+                    visible = stepsExpanded,
+                    enter = fadeIn(tween(180)) + expandVertically(tween(220)),
+                    exit = fadeOut(tween(120)) + shrinkVertically(tween(180))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(top = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        task.steps.sortedBy { it.order }.forEachIndexed { index, step ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "${index + 1}.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.width(16.dp)
+                                )
+                                Text(
+                                    text = step.title,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (step.durationMinutes > 0) {
+                                    Text(
+                                        text = "${step.durationMinutes} 分",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.width(4.dp))
+        Box(modifier = Modifier.padding(top = 2.dp)) {
+            TaskStatusToggle(status = task.status, onToggle = onToggle, onRestore = onRestore)
+        }
+    }
+}
+
+private fun permanentTaskMeta(task: Task): String {
+    val parts = mutableListOf<String>()
+    parts += task.displayCategory()
+    parts += task.priority.label
+    if (task.repeat != RepeatRule.ONCE) parts += task.repeat.label
+    return parts.joinToString(" · ")
 }
 
 @Composable

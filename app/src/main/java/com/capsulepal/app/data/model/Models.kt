@@ -117,7 +117,11 @@ data class Task(
     /** 归属的计划；0 表示不属于任何计划。 */
     val planId: Long = 0L,
     /** 待办来源：待办页 / 日程页。 */
-    val kind: TaskKind = TaskKind.NORMAL
+    val kind: TaskKind = TaskKind.NORMAL,
+    /** 常驻待办：没有时间条件，一直存在直到手动完成或结束。 */
+    val permanent: Boolean = false,
+    /** 常驻待办的结算日期（完成/跳过的 epochDay）；0 表示尚未结算。 */
+    val resolvedAtEpochDay: Long = 0L
 ) {
     val startMillis: Long
         get() = date.atTime(startTime).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
@@ -152,7 +156,9 @@ data class TaskDraft(
     val fromTemplate: Boolean = false,
     val groupId: Long = 0L,
     val planId: Long = 0L,
-    val kind: TaskKind = TaskKind.NORMAL
+    val kind: TaskKind = TaskKind.NORMAL,
+    /** 常驻待办：没有时间条件，一直存在直到手动完成或结束。 */
+    val permanent: Boolean = false
 ) {
     fun toTask(existingStatus: TaskStatus = TaskStatus.IDLE): Task = Task(
         id = id,
@@ -160,8 +166,8 @@ data class TaskDraft(
         shortTitle = shortTitle.trim(),
         date = date,
         startTime = startTime,
-        durationMinutes = durationMinutes,
-        prepareMinutes = prepareMinutes,
+        durationMinutes = if (permanent) 0 else durationMinutes,
+        prepareMinutes = if (permanent) 0 else prepareMinutes,
         category = category,
         customCategory = if (category == TaskCategory.CUSTOM) customCategory.trim() else "",
         priority = priority,
@@ -182,11 +188,13 @@ data class TaskDraft(
         } else {
             0
         },
-        skipHolidays = if (repeat == RepeatRule.CONSECUTIVE) false else skipHolidays,
+        skipHolidays = if (permanent || repeat == RepeatRule.CONSECUTIVE) false else skipHolidays,
         fromTemplate = fromTemplate,
         groupId = groupId,
         planId = planId,
-        kind = kind
+        kind = kind,
+        permanent = permanent,
+        resolvedAtEpochDay = 0L
     )
 }
 
@@ -342,6 +350,8 @@ data class AppSettings(
     val overduePolicy: OverduePolicy = OverduePolicy.MARK_DONE,
     /** 已完成 / 已跳过的待办从次日起不再显示在待办页（数据保留）。 */
     val hideFinishedAfterDay: Boolean = true,
+    /** 待办页是否显示常驻待办区与创建入口。 */
+    val permanentSectionEnabled: Boolean = true,
     /** 当前版本；老用户升级后默认完整本体版。 */
     val version: CapsuleVersion = CapsuleVersion.FULL,
     /** 最近一次用过的非极客版本；极客版下创建待办 / 即时上岛时切回这里。 */

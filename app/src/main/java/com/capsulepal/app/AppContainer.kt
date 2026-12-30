@@ -472,11 +472,23 @@ class AppContainer(context: Context) {
      */
     suspend fun restoreTask(task: Task): RestoreResult {
         val current = taskRepository.task(task.id) ?: return RestoreResult.NOT_RESTORABLE
-        val now = System.currentTimeMillis()
-        if (current.endMillis <= now) return RestoreResult.ENDED
         if (current.status != TaskStatus.COMPLETED && current.status != TaskStatus.SKIPPED) {
             return RestoreResult.NOT_RESTORABLE
         }
+        if (current.permanent) {
+            // 常驻待办没有结束时间，随时可以恢复为待完成（同时清零结算日期）。
+            if (current.status == TaskStatus.COMPLETED) {
+                val refund = taskRepository.awardedXp(current.id)
+                if (refund > 0) partnerRepository.removeCompletion(refund)
+            }
+            taskRepository.setStatus(current.id, TaskStatus.IDLE)
+            settingsRepository.clearAcknowledgedTask(current.id)
+            notifications.cancelReminder(current.id)
+            LiveUpdateService.refresh(appContext)
+            return RestoreResult.RESTORED
+        }
+        val now = System.currentTimeMillis()
+        if (current.endMillis <= now) return RestoreResult.ENDED
         if (current.status == TaskStatus.COMPLETED) {
             val refund = taskRepository.awardedXp(current.id)
             // 保留 awardedXp，再次完成时按原额补回。
@@ -679,10 +691,16 @@ class AppContainer(context: Context) {
         }
         val task = taskRepository.task(id)
         if (task != null) {
-            _exactAlarmAvailable.value = scheduler.scheduleTask(task)
+            if (task.permanent) {
+                // 常驻待办没有时间条件，不排闹钟也不保留旧闹钟。
+                scheduler.cancelTask(id)
+                notifications.cancelReminder(id)
+            } else {
+                _exactAlarmAvailable.value = scheduler.scheduleTask(task)
+            }
         }
-        // 重复任务会展开成多个实例，统一重建一遍开放任务的闹钟。
-        if (draft.repeat != com.capsulepal.app.data.model.RepeatRule.ONCE) {
+        // 重复任务会展开成多个实例，统一重建一遍开放任务的闹钟；常驻待办不铺系列。
+        if (!draft.permanent && draft.repeat != com.capsulepal.app.data.model.RepeatRule.ONCE) {
             rescheduleVisibleTasks()
         }
         // 只有新增（而不是编辑已有待办）才触发自动备份。
@@ -727,6 +745,10 @@ class AppContainer(context: Context) {
     suspend fun maintainOnDayChange(today: LocalDate): Int {
         val version = settingsRepository.settings.first().version
         taskRepository.ensureSeriesHorizon(include = { version.isTaskVisible(it) })
+        // 带重复规则的常驻待办到期自动回到待完成；待办页隐藏时保持冻结。
+        if (version.showTodoPage) {
+            taskRepository.revivePermanentTasks(today)
+        }
         // 计划页隐藏时，周期计划到期也不做跳过结算。
         val skipped = if (version.showPlansPage) {
             planRepository.skipUnfinishedExpired(today)
@@ -760,6 +782,9 @@ class AppContainer(context: Context) {
         val settings = settingsRepository.settings.first()
         taskRepository.repairSeriesLinks()
         taskRepository.ensureSeriesHorizon(include = { settings.version.isTaskVisible(it) })
+        if (settings.version.showTodoPage) {
+            taskRepository.revivePermanentTasks(LocalDate.now())
+        }
         rescheduleVisibleTasks()
         syncBackgroundWatch(settingsRepository.settings.first())
         refreshCalendarNow()
@@ -775,6 +800,12 @@ class AppContainer(context: Context) {
         val now = System.currentTimeMillis()
         val settings = settingsRepository.settings.first()
         val task = taskRepository.task(taskId)
+        if (task != null && task.permanent) {
+            // 常驻待办不参与时间轴，历史残留闹钟直接撤销。
+            scheduler.cancelTask(task.id)
+            notifications.cancelReminder(task.id)
+            return
+        }
         // 闹钟晚到时留痕：receivedAt 是系统投递瞬间，now 是协程真正开跑的时间，
         // 两者分开记录才能判断是“系统晚到”还是“唤醒后处理慢”。
         if (task != null) {

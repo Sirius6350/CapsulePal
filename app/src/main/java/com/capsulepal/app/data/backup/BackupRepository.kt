@@ -505,6 +505,7 @@ class BackupRepository(
         put("todoCustomRangeDays", settings.todoCustomRangeDays)
         put("overduePolicy", settings.overduePolicy.name)
         put("hideFinishedAfterDay", settings.hideFinishedAfterDay)
+        put("permanentSectionEnabled", settings.permanentSectionEnabled)
         put("metricOverlayEnabled", settings.metricOverlayEnabled)
         put("metricOverlayAlphaPercent", settings.metricOverlayAlphaPercent)
         put("metricOverlayScalePercent", settings.metricOverlayScalePercent)
@@ -578,6 +579,10 @@ class BackupRepository(
             hideFinishedAfterDay = json.optBoolean(
                 "hideFinishedAfterDay",
                 base.hideFinishedAfterDay
+            ),
+            permanentSectionEnabled = json.optBoolean(
+                "permanentSectionEnabled",
+                base.permanentSectionEnabled
             ),
             metricOverlayAlphaPercent = json.optInt(
                 "metricOverlayAlphaPercent",
@@ -694,6 +699,8 @@ class BackupRepository(
             put("groupId", task.groupId)
             put("planId", task.planId)
             put("kind", task.kind.name)
+            put("permanent", task.permanent)
+            put("resolvedAtEpochDay", task.resolvedAtEpochDay)
             put(
                 "steps",
                 JSONArray().apply {
@@ -732,13 +739,18 @@ class BackupRepository(
                 )
             }
         } ?: emptyList()
+        val permanent = json.optBoolean("permanent", false)
         val task = Task(
             id = json.optLong("id", 0L),
             title = title,
             shortTitle = json.optString("shortTitle"),
             date = date,
             startTime = LocalTime.ofSecondOfDay(startMinute * 60L),
-            durationMinutes = json.optInt("durationMinutes", 30).coerceAtLeast(1),
+            durationMinutes = if (permanent) {
+                0
+            } else {
+                json.optInt("durationMinutes", 30).coerceAtLeast(1)
+            },
             prepareMinutes = json.optInt("prepareMinutes", 0).coerceAtLeast(0),
             category = runCatching { TaskCategory.valueOf(json.optString("category")) }
                 .getOrDefault(TaskCategory.OTHER),
@@ -759,7 +771,9 @@ class BackupRepository(
             groupId = json.optLong("groupId", 0L),
             planId = json.optLong("planId", 0L),
             kind = runCatching { TaskKind.valueOf(json.optString("kind")) }
-                .getOrDefault(TaskKind.NORMAL)
+                .getOrDefault(TaskKind.NORMAL),
+            permanent = permanent,
+            resolvedAtEpochDay = json.optLong("resolvedAtEpochDay", 0L)
         )
         return TaskBackupItem(task = task, awardedXp = json.optInt("awardedXp", 0))
     }

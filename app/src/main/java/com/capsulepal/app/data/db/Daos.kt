@@ -34,6 +34,15 @@ abstract class TaskDao {
     @Query("SELECT * FROM tasks ORDER BY epochDay ASC, startMinute ASC")
     abstract fun observeAll(): Flow<List<TaskWithSteps>>
 
+    /** 全部常驻待办（无论创建日），待办页常驻区与桌面组件使用。 */
+    @Transaction
+    @Query("SELECT * FROM tasks WHERE permanent = 1 ORDER BY id ASC")
+    abstract fun observePermanent(): Flow<List<TaskWithSteps>>
+
+    @Transaction
+    @Query("SELECT * FROM tasks WHERE permanent = 1 ORDER BY id ASC")
+    abstract suspend fun getPermanent(): List<TaskWithSteps>
+
     /** 计划内待办；用于计划详情与进度。 */
     @Transaction
     @Query("SELECT * FROM tasks WHERE planId = :planId ORDER BY epochDay ASC, startMinute ASC")
@@ -75,7 +84,7 @@ abstract class TaskDao {
 
     /** 旧数据修复：seriesId 为 0 但仍带重复规则的待办（被拆散的系列成员）。 */
     @Transaction
-    @Query("SELECT * FROM tasks WHERE seriesId = 0 AND repeatRule != 'ONCE'")
+    @Query("SELECT * FROM tasks WHERE seriesId = 0 AND repeatRule != 'ONCE' AND permanent = 0")
     abstract suspend fun orphanRepeats(): List<TaskWithSteps>
 
     @Transaction
@@ -87,10 +96,10 @@ abstract class TaskDao {
     abstract suspend fun getById(id: Long): TaskWithSteps?
 
     @Transaction
-    @Query("SELECT * FROM tasks WHERE status IN ('IDLE', 'PREPARE_WINDOW', 'IN_PROGRESS') ORDER BY epochDay ASC, startMinute ASC")
+    @Query("SELECT * FROM tasks WHERE status IN ('IDLE', 'PREPARE_WINDOW', 'IN_PROGRESS') AND permanent = 0 ORDER BY epochDay ASC, startMinute ASC")
     abstract suspend fun getOpen(): List<TaskWithSteps>
 
-    @Query("SELECT COUNT(*) FROM tasks WHERE status IN ('IDLE', 'PREPARE_WINDOW', 'IN_PROGRESS')")
+    @Query("SELECT COUNT(*) FROM tasks WHERE status IN ('IDLE', 'PREPARE_WINDOW', 'IN_PROGRESS') AND permanent = 0")
     abstract suspend fun countOpen(): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -101,6 +110,21 @@ abstract class TaskDao {
 
     @Query("UPDATE tasks SET status = :status WHERE id = :id")
     abstract suspend fun updateStatus(id: Long, status: String)
+
+    /** 常驻待办专用：同时写入结算日期（完成 / 跳过时记录，恢复未完成时清零）。 */
+    @Query("UPDATE tasks SET status = :status, resolvedAtEpochDay = :resolvedAt WHERE id = :id")
+    abstract suspend fun updateStatusAndResolved(id: Long, status: String, resolvedAt: Long)
+
+    @Query(
+        "UPDATE tasks SET status = :status, awardedXp = :awardedXp, resolvedAtEpochDay = :resolvedAt " +
+            "WHERE id = :id"
+    )
+    abstract suspend fun updateStatusWithXpAndResolved(
+        id: Long,
+        status: String,
+        awardedXp: Int,
+        resolvedAt: Long
+    )
 
     /** 「继续」推进步骤；index=-1、at=0 表示恢复按时间轴自动推进。返回实际更新的行数。 */
     @Query(
@@ -208,7 +232,8 @@ abstract class TaskDao {
         val existing = if (task.id != 0L) getById(task.id)?.task else null
         val entity = task.toEntity().copy(
             status = existing?.status ?: task.status.name,
-            awardedXp = existing?.awardedXp ?: 0
+            awardedXp = existing?.awardedXp ?: 0,
+            resolvedAtEpochDay = existing?.resolvedAtEpochDay ?: task.resolvedAtEpochDay
         )
         val taskId = insertTask(entity)
         deleteSteps(taskId)
@@ -218,13 +243,13 @@ abstract class TaskDao {
         return taskId
     }
 
-    @Query("UPDATE tasks SET status = :to WHERE status IN ('IDLE', 'PREPARE_WINDOW', 'IN_PROGRESS') AND epochDay = :epochDay")
+    @Query("UPDATE tasks SET status = :to WHERE status IN ('IDLE', 'PREPARE_WINDOW', 'IN_PROGRESS') AND epochDay = :epochDay AND permanent = 0")
     abstract suspend fun markDaySkipped(epochDay: Long, to: String): Int
 
-    /** 次日结算：把早于指定日期且仍未处理的待办批量改成 COMPLETED / SKIPPED，不动 awardedXp。 */
+    /** 次日结算：把早于指定日期且仍未处理的待办批量改成 COMPLETED / SKIPPED，不动 awardedXp。常驻待办不参与。 */
     @Query(
         "UPDATE tasks SET status = :to WHERE epochDay < :epochDay " +
-            "AND status IN ('IDLE', 'PREPARE_WINDOW', 'IN_PROGRESS')"
+            "AND status IN ('IDLE', 'PREPARE_WINDOW', 'IN_PROGRESS') AND permanent = 0"
     )
     abstract suspend fun settleOverdueBefore(epochDay: Long, to: String): Int
 
@@ -232,15 +257,15 @@ abstract class TaskDao {
     @Transaction
     @Query(
         "SELECT * FROM tasks WHERE epochDay < :epochDay " +
-            "AND status IN ('IDLE', 'PREPARE_WINDOW', 'IN_PROGRESS')"
+            "AND status IN ('IDLE', 'PREPARE_WINDOW', 'IN_PROGRESS') AND permanent = 0"
     )
     abstract suspend fun overdueBefore(epochDay: Long): List<TaskWithSteps>
 
-    @Query("SELECT COUNT(*) FROM tasks WHERE epochDay < :epochDay")
+    @Query("SELECT COUNT(*) FROM tasks WHERE epochDay < :epochDay AND permanent = 0")
     abstract suspend fun countBefore(epochDay: Long): Int
 
-    /** 清除已过期数据：只删早于今天的待办，步骤随外键级联删除。 */
-    @Query("DELETE FROM tasks WHERE epochDay < :epochDay")
+    /** 清除已过期数据：只删早于今天的普通待办，步骤随外键级联删除；常驻待办不参与清理。 */
+    @Query("DELETE FROM tasks WHERE epochDay < :epochDay AND permanent = 0")
     abstract suspend fun deleteBefore(epochDay: Long): Int
 
     @Query("DELETE FROM tasks")
@@ -342,7 +367,7 @@ abstract class PlanDao {
      */
     @Query(
         "UPDATE tasks SET status = 'SKIPPED' " +
-            "WHERE status IN ('IDLE', 'PREPARE_WINDOW', 'IN_PROGRESS') AND planId IN (" +
+            "WHERE status IN ('IDLE', 'PREPARE_WINDOW', 'IN_PROGRESS') AND permanent = 0 AND planId IN (" +
             "SELECT id FROM plans WHERE type = 'PERIOD' " +
             "AND targetEpochDay > 0 AND targetEpochDay < :todayEpochDay)"
     )

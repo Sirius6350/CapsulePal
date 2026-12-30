@@ -52,7 +52,11 @@ data class TaskEntity(
     /** 「继续」手动推进到的步骤下标；-1 表示按时间轴自动推进。 */
     @ColumnInfo(defaultValue = "-1") val stepCursorIndex: Int = -1,
     /** 手动推进的锚点时间：从此处开始剩余步骤依次按各自设定时长计时。 */
-    @ColumnInfo(defaultValue = "0") val stepCursorAtMillis: Long = 0L
+    @ColumnInfo(defaultValue = "0") val stepCursorAtMillis: Long = 0L,
+    /** 常驻待办：没有时间条件，一直存在直到手动完成或结束。 */
+    @ColumnInfo(defaultValue = "0") val permanent: Boolean = false,
+    /** 常驻待办的结算日期（完成/跳过的 epochDay）；0 表示尚未结算。 */
+    @ColumnInfo(defaultValue = "0") val resolvedAtEpochDay: Long = 0L
 )
 
 @Entity(tableName = "plans")
@@ -166,7 +170,9 @@ fun TaskWithSteps.toDomain(): Task = Task(
     fromTemplate = task.fromTemplate,
     groupId = task.groupId,
     planId = task.planId,
-    kind = runCatching { TaskKind.valueOf(task.kind) }.getOrDefault(TaskKind.NORMAL)
+    kind = runCatching { TaskKind.valueOf(task.kind) }.getOrDefault(TaskKind.NORMAL),
+    permanent = task.permanent,
+    resolvedAtEpochDay = task.resolvedAtEpochDay
 )
 
 fun Task.toEntity(): TaskEntity = TaskEntity(
@@ -192,7 +198,9 @@ fun Task.toEntity(): TaskEntity = TaskEntity(
     planId = planId,
     kind = kind.name,
     stepCursorIndex = stepCursorIndex,
-    stepCursorAtMillis = stepCursorAtMillis
+    stepCursorAtMillis = stepCursorAtMillis,
+    permanent = permanent,
+    resolvedAtEpochDay = resolvedAtEpochDay
 )
 
 fun PlanEntity.toDomain(): Plan = Plan(

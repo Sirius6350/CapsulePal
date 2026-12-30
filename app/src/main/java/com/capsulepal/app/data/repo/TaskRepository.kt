@@ -21,6 +21,7 @@ import com.capsulepal.app.data.model.TaskStep
 import com.capsulepal.app.data.model.TemplateBlock
 import com.capsulepal.app.data.model.TemplateType
 import com.capsulepal.app.domain.HolidayProvider
+import com.capsulepal.app.domain.PermanentTodoRules
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -87,12 +88,19 @@ class TaskRepository(
         }
     }
 
+    /** 今日时间线 / 待办筛选只关心有时间的普通待办，常驻待办单独查询。 */
     fun observeTasks(date: LocalDate): Flow<List<Task>> =
-        taskDao.observeForDay(date.toEpochDay()).map { rows -> rows.map { it.toDomain() } }
+        taskDao.observeForDay(date.toEpochDay()).map { rows ->
+            rows.map { it.toDomain() }.filter { !it.permanent }
+        }
 
     fun observeTasksBetween(start: LocalDate, end: LocalDate): Flow<List<Task>> =
         taskDao.observeBetween(start.toEpochDay(), end.toEpochDay())
-            .map { rows -> rows.map { it.toDomain() } }
+            .map { rows -> rows.map { it.toDomain() }.filter { !it.permanent } }
+
+    /** 常驻待办列表（无论创建日）。 */
+    fun observePermanentTasks(): Flow<List<Task>> =
+        taskDao.observePermanent().map { rows -> rows.map { it.toDomain() } }
 
     /** 总结与计划进度用：全部待办（含已完成与已跳过）。 */
     fun observeAllTasks(): Flow<List<Task>> =
@@ -189,7 +197,8 @@ class TaskRepository(
         // toTask() 不带 seriesId：编辑时直接覆盖会把这条待办从重复系列里拆出去，
         // 于是计划里只剩单条、取消关联后系列成员还留在计划里。
         val previousSeriesId = existing?.let { resolveSeriesId(it) } ?: 0L
-        val wantsSeries = draft.repeat != RepeatRule.ONCE
+        // 常驻待办没有时间轴：重复规则只用于「自动复活」，不铺重复系列。
+        val wantsSeries = !draft.permanent && draft.repeat != RepeatRule.ONCE
         // 单次改成重复时，这条自己就是系列头；全新待办要等插库拿到 id 之后再补。
         val seriesId = when {
             !wantsSeries -> 0L
@@ -199,7 +208,8 @@ class TaskRepository(
         }
         val task = draft.toTask(existingStatus).copy(seriesId = seriesId)
         // 时间被改到更晚时，旧的准备状态会让人误以为已经进入准备窗口，重置回待开始。
-        val scheduleChanged = existing != null && (
+        // 常驻待办没有时间语义，不做时间变更判断。
+        val scheduleChanged = existing != null && !task.permanent && (
             existing.date != task.date ||
                 existing.startTime != task.startTime ||
                 existing.durationMinutes != task.durationMinutes ||
@@ -213,7 +223,7 @@ class TaskRepository(
             else -> existing.stepCursorIndex
         }
         val stepCursorAt = if (stepCursor >= 0) existing?.stepCursorAtMillis ?: 0L else 0L
-        val saved = if (scheduleChanged && existingStatus == TaskStatus.PREPARE_WINDOW) {
+        val saved = if ((scheduleChanged || task.permanent) && existingStatus == TaskStatus.PREPARE_WINDOW) {
             task.copy(
                 status = TaskStatus.IDLE,
                 stepCursorIndex = stepCursor,
@@ -433,7 +443,18 @@ class TaskRepository(
     }
 
     suspend fun setStatus(id: Long, status: TaskStatus) {
-        taskDao.updateStatus(id, status.name)
+        val current = taskDao.getById(id)?.toDomain()
+        if (current?.permanent == true) {
+            val resolved = when (status) {
+                TaskStatus.COMPLETED -> LocalDate.now().toEpochDay()
+                TaskStatus.SKIPPED -> current.resolvedAtEpochDay.takeIf { it > 0L }
+                    ?: LocalDate.now().toEpochDay()
+                else -> 0L
+            }
+            taskDao.updateStatusAndResolved(id, status.name, resolved)
+        } else {
+            taskDao.updateStatus(id, status.name)
+        }
         // 结束 / 放回待开始时清掉「继续」的手动进度，下次进入进行中从第一步重新走。
         if (status == TaskStatus.IDLE ||
             status == TaskStatus.COMPLETED ||
@@ -441,6 +462,18 @@ class TaskRepository(
         ) {
             taskDao.updateStepCursor(id, -1, 0L)
         }
+    }
+
+    /** 常驻待办的重复规则到期后自动回到待完成，并清掉结算日期与步骤进度。返回复活条数。 */
+    suspend fun revivePermanentTasks(today: LocalDate = LocalDate.now()): Int {
+        var revived = 0
+        taskDao.getPermanent().map { it.toDomain() }.forEach { task ->
+            if (!PermanentTodoRules.shouldRevive(task, today)) return@forEach
+            taskDao.updateStatusAndResolved(task.id, TaskStatus.IDLE.name, 0L)
+            taskDao.updateStepCursor(task.id, -1, 0L)
+            revived++
+        }
+        return revived
     }
 
     /** 「继续」：记录手动推进到的步骤下标与锚点时间；-1/0 表示恢复按时间轴推进。 */
@@ -469,7 +502,18 @@ class TaskRepository(
     suspend fun awardedXp(id: Long): Int = taskDao.awardedXp(id) ?: 0
 
     suspend fun setStatusWithXp(id: Long, status: TaskStatus, awardedXp: Int) {
-        taskDao.updateStatusWithXp(id, status.name, awardedXp)
+        val current = taskDao.getById(id)?.toDomain()
+        if (current?.permanent == true) {
+            val resolved = when (status) {
+                TaskStatus.COMPLETED -> LocalDate.now().toEpochDay()
+                TaskStatus.SKIPPED -> current.resolvedAtEpochDay.takeIf { it > 0L }
+                    ?: LocalDate.now().toEpochDay()
+                else -> 0L
+            }
+            taskDao.updateStatusWithXpAndResolved(id, status.name, awardedXp, resolved)
+        } else {
+            taskDao.updateStatusWithXp(id, status.name, awardedXp)
+        }
         if (status == TaskStatus.IDLE ||
             status == TaskStatus.COMPLETED ||
             status == TaskStatus.SKIPPED
@@ -537,7 +581,10 @@ class TaskRepository(
     suspend fun applyTemplate(type: TemplateType, date: LocalDate): Int {
         val blocks = templateBlocks(type)
         if (blocks.isEmpty()) return 0
-        val existingTitles = taskDao.getForDay(date.toEpochDay()).map { it.task.title }.toSet()
+        val existingTitles = taskDao.getForDay(date.toEpochDay())
+            .filter { !it.task.permanent }
+            .map { it.task.title }
+            .toSet()
         var inserted = 0
         blocks.forEach { block ->
             if (block.title !in existingTitles) {

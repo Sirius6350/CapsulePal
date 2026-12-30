@@ -143,11 +143,21 @@ fun SummaryScreen(
                 }
 
                 item {
-                    Text(
-                        text = "共 ${state.total} 条待办 · 未完成 ${state.open} 条",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "共 ${state.total} 条待办 · 未完成 ${state.open} 条",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (state.permanentTotal > 0) {
+                            Text(
+                                text = "常驻待办 ${state.permanentTotal} 条：待完成 ${state.permanentOpen} 条 · " +
+                                    "已完成/已跳过 ${state.permanentTotal - state.permanentOpen} 条（按完成日期计入上方统计）",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
 
                 item {

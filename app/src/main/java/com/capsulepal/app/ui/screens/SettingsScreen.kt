@@ -159,7 +159,8 @@ fun SettingsScreen(
     vm: CapsuleViewModel,
     onShowColorOsGuide: () -> Unit,
     onOpenReminderRules: () -> Unit,
-    onBack: (() -> Unit)? = null
+    onBack: (() -> Unit)? = null,
+    onSecondaryPageChange: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -177,6 +178,10 @@ fun SettingsScreen(
     var showClearAllDialog by remember { mutableStateOf(false) }
     var showVersionDialog by remember { mutableStateOf(false) }
     var settingsPage by rememberSaveable { mutableStateOf(SETTINGS_HOME) }
+    // 设置里的各子页属于二级页：进入时隐藏底栏，回到设置首页后恢复。
+    val onSecondaryPage = settingsPage != SETTINGS_HOME
+    LaunchedEffect(onSecondaryPage) { onSecondaryPageChange(onSecondaryPage) }
+    DisposableEffect(Unit) { onDispose { onSecondaryPageChange(false) } }
     var pendingVersion by remember(settings.version) { mutableStateOf(settings.version) }
     val pastTaskCount by vm.pastTaskCount.collectAsStateWithLifecycle()
     var overlayAlphaValue by remember(settings.overlayAlphaSafe) {
@@ -262,7 +267,7 @@ fun SettingsScreen(
     ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 40.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         if (settingsPage == SETTINGS_HOME) {
@@ -742,6 +747,18 @@ fun SettingsScreen(
                     checked = settings.stepContinueReplacesAck,
                     onCheckedChange = vm::setStepContinueReplacesAck
                 )
+            }
+        }
+        if (settings.version.showTodoPage) {
+            item {
+                SettingsGroup(title = "常驻待办") {
+                    SettingSwitchRow(
+                        title = "显示常驻待办区",
+                        description = "在待办页「今天的时间线」上方显示常驻待办与新建入口；关闭后隐藏，已有常驻待办数据保留。",
+                        checked = settings.permanentSectionEnabled,
+                        onCheckedChange = vm::setPermanentSectionEnabled
+                    )
+                }
             }
         }
         if (settings.version.showTodoPage || settings.version.showPartnerPage) {

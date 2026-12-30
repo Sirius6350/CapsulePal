@@ -2,15 +2,12 @@ package com.capsulepal.app.ui
 
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +16,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,12 +23,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -92,6 +86,8 @@ import com.capsulepal.app.ui.screens.toDraft
 import com.capsulepal.app.ui.theme.CapsuleTheme
 import com.capsulepal.app.ui.theme.Coral
 import com.capsulepal.app.ui.theme.Mint
+import dev.liquidtab.LiquidTabBarHost
+import dev.liquidtab.LiquidTabItem
 import kotlinx.coroutines.delay
 import android.Manifest
 import android.os.Build
@@ -111,6 +107,43 @@ private fun CapsulePage.iconRes(): Int = when (this) {
     CapsulePage.PLANS -> R.drawable.ic_ui_plan
     CapsulePage.OVERLAY -> R.drawable.ic_ui_layers
     CapsulePage.SETTINGS -> R.drawable.ic_settings
+}
+
+/** 悬浮底栏：未选中时的线框图标。 */
+@DrawableRes
+private fun CapsulePage.tabLineIconRes(): Int = when (this) {
+    CapsulePage.POWER -> R.drawable.ic_tab_power_line
+    CapsulePage.BATTERY -> R.drawable.ic_tab_battery_line
+    CapsulePage.MONITOR -> R.drawable.ic_tab_monitor_line
+    CapsulePage.PARTNER -> R.drawable.ic_tab_partner_line
+    CapsulePage.TODAY -> R.drawable.ic_tab_today_line
+    CapsulePage.SCHEDULE -> R.drawable.ic_tab_schedule_line
+    CapsulePage.PLANS -> R.drawable.ic_tab_plans_line
+    CapsulePage.OVERLAY -> R.drawable.ic_tab_overlay_line
+    CapsulePage.SETTINGS -> R.drawable.ic_tab_settings_line
+}
+
+/** 悬浮底栏：选中时的实心图标，与线框外形对齐。 */
+@DrawableRes
+private fun CapsulePage.tabFillIconRes(): Int = when (this) {
+    CapsulePage.POWER -> R.drawable.ic_tab_power_fill
+    CapsulePage.BATTERY -> R.drawable.ic_tab_battery_fill
+    CapsulePage.MONITOR -> R.drawable.ic_tab_monitor_fill
+    CapsulePage.PARTNER -> R.drawable.ic_tab_partner_fill
+    CapsulePage.TODAY -> R.drawable.ic_tab_today_fill
+    CapsulePage.SCHEDULE -> R.drawable.ic_tab_schedule_fill
+    CapsulePage.PLANS -> R.drawable.ic_tab_plans_fill
+    CapsulePage.OVERLAY -> R.drawable.ic_tab_overlay_fill
+    CapsulePage.SETTINGS -> R.drawable.ic_tab_settings_fill
+}
+
+/** 悬浮底栏：选中态实心之上的对比色细节（亮色主题白 / 暗色主题黑），与未选中线框同坐标。 */
+@DrawableRes
+private fun CapsulePage.tabFillDetailIconRes(): Int? = when (this) {
+    CapsulePage.PARTNER -> R.drawable.ic_tab_partner_detail
+    CapsulePage.TODAY -> R.drawable.ic_tab_today_detail
+    CapsulePage.SCHEDULE -> R.drawable.ic_tab_schedule_detail
+    else -> null
 }
 
 @Composable
@@ -209,28 +242,33 @@ fun AppRoot(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        Scaffold(
-            containerColor = Color.Transparent,
-            bottomBar = {
-                if (version.usesBottomBar) {
-                    CapsuleBottomBar(
-                        pages = version.pages,
-                        center = version.centerPage,
-                        selected = tab,
-                        onSelect = { tab = it }
-                    )
-                }
+        // 悬浮胶囊底栏（Haze 背景模糊 + 连续镜片）；页面直接铺满内容区并滚动到胶囊下方，
+        // 让模糊能透出页面内容。极简待办版没有底栏，直接渲染待办页。
+        // 底栏只在一级页显示：计划详情、设置子页、电池会话记录等二级及以上页面会隐藏底栏。
+        var secondaryPage by rememberSaveable { mutableStateOf(false) }
+        LaunchedEffect(tab) { secondaryPage = false }
+        val selectedPage = if (version.usesBottomBar) tab else CapsulePage.TODAY
+        val tabItems = if (version.usesBottomBar) {
+            version.pages.map { page ->
+                LiquidTabItem(
+                    key = page.name,
+                    label = page.label,
+                    icon = painterResource(page.tabLineIconRes()),
+                    filledIcon = painterResource(page.tabFillIconRes()),
+                    filledDetailIcon = page.tabFillDetailIconRes()?.let { painterResource(it) },
+                    contentDescription = page.label
+                )
             }
-        ) { padding ->
-            Crossfade(
-                targetState = if (version.usesBottomBar) tab else CapsulePage.TODAY,
-                animationSpec = tween(220),
-                label = "capsuleTab",
+        } else {
+            emptyList()
+        }
+        val pageContent: @Composable () -> Unit = {
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(padding)
-            ) { selected ->
-                when (selected) {
+                    .statusBarsPadding()
+            ) {
+                when (selectedPage) {
                     CapsulePage.MONITOR -> MonitorScreen(
                         state = monitor,
                         version = version,
@@ -247,7 +285,8 @@ fun AppRoot(
                     )
                     CapsulePage.BATTERY -> GeekBatteryScreen(
                         state = monitor,
-                        vm = vm
+                        vm = vm,
+                        onSecondaryPageChange = { secondaryPage = it }
                     )
                     CapsulePage.OVERLAY -> GeekOverlayScreen(
                         state = monitor,
@@ -292,6 +331,15 @@ fun AppRoot(
                                 current.settings.defaultCategory()
                             )
                         },
+                        onAddPermanent = {
+                            editorKind = TaskKind.NORMAL
+                            editorPlan = null
+                            editor = newTaskDraft(
+                                date = current.date,
+                                category = current.settings.defaultCategory(),
+                                permanent = true
+                            )
+                        },
                         onEditTask = { task ->
                             editorKind = task.kind
                             editor = task.toDraft()
@@ -329,7 +377,8 @@ fun AppRoot(
                             editor = task.toDraft()
                         },
                         onToggleTask = vm::toggle,
-                        onDeleteSeries = vm::deleteSeries
+                        onDeleteSeries = vm::deleteSeries,
+                        onSecondaryPageChange = { secondaryPage = it }
                     )
                     CapsulePage.PARTNER -> PartnerScreen(
                         state = current,
@@ -341,10 +390,29 @@ fun AppRoot(
                         state = current,
                         vm = vm,
                         onShowColorOsGuide = { showColorOsGuide = true },
-                        onOpenReminderRules = { showReminderRules = true }
+                        onOpenReminderRules = { showReminderRules = true },
+                        onSecondaryPageChange = { secondaryPage = it }
                     )
                 }
             }
+        }
+        if (version.usesBottomBar) {
+            LiquidTabBarHost(
+                tabs = tabItems,
+                selectedKey = tab.name,
+                onSelect = { item ->
+                    val page = CapsulePage.entries.firstOrNull { it.name == item.key }
+                    if (page != null && page != tab) {
+                        secondaryPage = false
+                        tab = page
+                    }
+                },
+                barVisible = !secondaryPage
+            ) {
+                pageContent()
+            }
+        } else {
+            pageContent()
         }
 
         // 极简待办版没有底栏，设置从右上角进入，作为整页浮层显示。
@@ -602,91 +670,6 @@ private fun ScheduleTab(
         onBack = {},
         showBack = false
     )
-}
-
-@Composable
-private fun CapsuleBottomBar(
-    pages: List<CapsulePage>,
-    center: CapsulePage?,
-    selected: CapsulePage,
-    onSelect: (CapsulePage) -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 10.dp)
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            shadowElevation = 8.dp
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                pages.forEach { item ->
-                    val isSelected = item == selected
-                    val isCenter = item == center
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 52.dp)
-                            // 非中间项任何状态都不加外层包裹，只靠图标与文字颜色表达选中。
-                            .bounceClick { onSelect(item) }
-                            .padding(vertical = 5.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        if (isCenter) {
-                            Box(
-                                modifier = Modifier
-                                    .size(26.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    painter = painterResource(item.iconRes()),
-                                    contentDescription = item.label,
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        } else {
-                            Icon(
-                                painter = painterResource(item.iconRes()),
-                                contentDescription = item.label,
-                                tint = if (isSelected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = item.label,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
-                            ),
-                            color = when {
-                                isCenter -> MaterialTheme.colorScheme.primary
-                                isSelected -> MaterialTheme.colorScheme.primary
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                        )
-                    }
-                }
-            }
-        }
-    }
 }
 
 @Composable

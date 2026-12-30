@@ -36,6 +36,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import com.capsulepal.app.R
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -90,7 +92,8 @@ fun PlansScreen(
     onQuickAddTask: (Plan, String) -> Unit,
     onEditTask: (Task) -> Unit,
     onToggleTask: (Task) -> Unit,
-    onDeleteSeries: (Long) -> Unit
+    onDeleteSeries: (Long) -> Unit,
+    onSecondaryPageChange: (Boolean) -> Unit = {}
 ) {
     var selectedId by rememberSaveable { mutableStateOf(0L) }
     var editorOpen by remember { mutableStateOf(false) }
@@ -99,6 +102,10 @@ fun PlansScreen(
 
     val selected = state?.plans?.firstOrNull { it.plan.id == selectedId }
     BackHandler(enabled = selected != null) { selectedId = 0L }
+    // 计划详情属于二级页：进入时隐藏底栏，返回列表后恢复。
+    val onSecondaryPage = selected != null
+    LaunchedEffect(onSecondaryPage) { onSecondaryPageChange(onSecondaryPage) }
+    DisposableEffect(Unit) { onDispose { onSecondaryPageChange(false) } }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -178,7 +185,7 @@ private fun PlanList(
     var showArchived by rememberSaveable { mutableStateOf(false) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 116.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 128.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
@@ -365,7 +372,7 @@ private fun PlanDetail(
     Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 32.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
@@ -552,9 +559,31 @@ private fun PlanDetail(
                 }
             }
 
+            // 常驻待办没有日期，单独成组排在最前面。
+            val permanent = tasks.filter { it.permanent }
+                .sortedWith(compareByDescending<Task> { it.priority.weight }.thenBy { it.id })
             if (groupMode == PlanGroupMode.DATE) {
+                if (permanent.isNotEmpty()) {
+                    item(key = "permanent-hint") {
+                        Text(
+                            text = "常驻待办 · ${permanent.size} 条",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                    items(permanent, key = { "pt-${it.id}" }) { task ->
+                        PlanTaskRow(
+                            task = task,
+                            accent = accent,
+                            onToggle = { onToggleTask(task) },
+                            onClick = { onEditTask(task) }
+                        )
+                    }
+                }
                 val today = LocalDate.now()
-                tasks.groupBy { it.date }.toSortedMap().forEach { (date, dayTasks) ->
+                tasks.filter { !it.permanent }
+                    .groupBy { it.date }.toSortedMap().forEach { (date, dayTasks) ->
                     item(key = "day-$date") {
                         PlanDateHeader(date = date, today = today, count = dayTasks.size)
                     }
@@ -568,14 +597,33 @@ private fun PlanDetail(
                     }
                 }
             } else {
-                val series = tasks.filter { it.seriesId != 0L }
+                val series = tasks.filter { it.seriesId != 0L && !it.permanent }
                     .groupBy { it.seriesId }
                     .values
                     .map { rows -> rows.sortedBy { it.date } }
                     .sortedBy { rows ->
                         rows.firstOrNull { it.isOpen }?.date ?: LocalDate.MAX
                     }
-                val singles = tasks.filter { it.seriesId == 0L }.sortedBy { it.date }
+                val singles = tasks.filter { it.seriesId == 0L && !it.permanent }.sortedBy { it.date }
+
+                if (permanent.isNotEmpty()) {
+                    item(key = "permanent-hint") {
+                        Text(
+                            text = "常驻待办 · ${permanent.size} 条",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                    items(permanent, key = { "pt-${it.id}" }) { task ->
+                        PlanTaskRow(
+                            task = task,
+                            accent = accent,
+                            onToggle = { onToggleTask(task) },
+                            onClick = { onEditTask(task) }
+                        )
+                    }
+                }
 
                 if (series.isNotEmpty()) {
                     item(key = "series-hint") {
@@ -742,19 +790,25 @@ private fun PlanTaskRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "${task.date.monthValue}/${task.date.dayOfMonth} · " +
-                    task.displayCategory() +
-                    when (task.status) {
-                        TaskStatus.COMPLETED -> " · 已完成"
-                        TaskStatus.SKIPPED -> " · 已跳过"
-                        else -> ""
-                    },
+                text = if (task.permanent) {
+                    "常驻 · " + task.displayCategory()
+                } else {
+                    "${task.date.monthValue}/${task.date.dayOfMonth} · " + task.displayCategory()
+                } + when (task.status) {
+                    TaskStatus.COMPLETED -> " · 已完成"
+                    TaskStatus.SKIPPED -> " · 已跳过"
+                    else -> ""
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         Text(
-            text = String.format("%02d:%02d", task.startTime.hour, task.startTime.minute),
+            text = if (task.permanent) {
+                "常驻"
+            } else {
+                String.format("%02d:%02d", task.startTime.hour, task.startTime.minute)
+            },
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

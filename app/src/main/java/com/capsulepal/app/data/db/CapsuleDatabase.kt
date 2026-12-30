@@ -22,7 +22,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         BatterySampleEntity::class,
         AppPowerRecordEntity::class
     ],
-    version = 17,
+    version = 18,
     exportSchema = true
 )
 abstract class CapsuleDatabase : RoomDatabase() {
@@ -248,6 +248,14 @@ abstract class CapsuleDatabase : RoomDatabase() {
             }
         }
 
+        /** v18：新增常驻待办；记录常驻待办的结算日期，供按完成日期统计与自动复活使用。 */
+        private val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tasks ADD COLUMN permanent INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE tasks ADD COLUMN resolvedAtEpochDay INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         /** v16：有步骤的待办支持「继续」提前推进，记录手动推进到的步骤下标。 */
         private val MIGRATION_15_16 = object : Migration(15, 16) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -331,7 +339,8 @@ abstract class CapsuleDatabase : RoomDatabase() {
                     MIGRATION_13_14,
                     MIGRATION_14_15,
                     MIGRATION_15_16,
-                    MIGRATION_16_17
+                    MIGRATION_16_17,
+                    MIGRATION_17_18
                 )
                     .build()
                     .also { instance = it }

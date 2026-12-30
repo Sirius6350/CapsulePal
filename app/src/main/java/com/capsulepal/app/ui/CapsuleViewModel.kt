@@ -305,6 +305,14 @@ class CapsuleViewModel(application: Application) : AndroidViewModel(application)
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
+    /** 常驻待办列表（不受日期限制）；按当前版本可见性过滤。 */
+    val permanentTasks: StateFlow<List<Task>> = combine(
+        container.taskRepository.observePermanentTasks(),
+        container.settingsRepository.settings
+    ) { tasks, settings ->
+        tasks.filter { settings.version.isTaskVisible(it) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     private val _todoRange = MutableStateFlow(TodoRange.TODAY)
     /** -1 = 全部分组；0 = 未分组；其余为分组 id。 */
     private val _todoGroupFilter = MutableStateFlow(-1L)
@@ -504,6 +512,10 @@ class CapsuleViewModel(application: Application) : AndroidViewModel(application)
 
     fun setHideFinishedAfterDay(enabled: Boolean) {
         viewModelScope.launch { container.settingsRepository.setHideFinishedAfterDay(enabled) }
+    }
+
+    fun setPermanentSectionEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setPermanentSectionEnabled(enabled) }
     }
 
     /** 设置页：删除日期早于今天的待办与日程，今天及以后保留。 */
@@ -734,7 +746,11 @@ class CapsuleViewModel(application: Application) : AndroidViewModel(application)
                 }
                 RestoreResult.NOT_RESTORABLE -> Unit
                 RestoreResult.RESTORED -> {
-                    _message.value = "已把「${task.title}」放回时间线。"
+                    _message.value = if (task.permanent) {
+                        "已把「${task.title}」放回待完成。"
+                    } else {
+                        "已把「${task.title}」放回时间线。"
+                    }
                 }
             }
         }
@@ -823,7 +839,11 @@ class CapsuleViewModel(application: Application) : AndroidViewModel(application)
             }
             val savedId = container.saveTask(draft)
             onResult(true)
-            _message.value = "已把「${draft.title.trim()}」放进时间线。"
+            _message.value = if (draft.permanent) {
+                "已添加常驻待办「${draft.title.trim()}」。"
+            } else {
+                "已把「${draft.title.trim()}」放进时间线。"
+            }
             if (draft.id == 0L) {
                 _highlightTaskId.value = savedId
                 delay(1800)
@@ -842,8 +862,13 @@ class CapsuleViewModel(application: Application) : AndroidViewModel(application)
 
     fun deleteTask(taskId: Long) {
         viewModelScope.launch {
+            val wasPermanent = container.taskRepository.task(taskId)?.permanent == true
             container.deleteTask(taskId)
-            _message.value = "这件已经从时间线里拿掉了。"
+            _message.value = if (wasPermanent) {
+                "已删除常驻待办。"
+            } else {
+                "这件已经从时间线里拿掉了。"
+            }
         }
     }
 

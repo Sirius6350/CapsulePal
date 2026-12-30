@@ -422,7 +422,7 @@ fun GeekPowerScreen(state: MonitorState?, vm: CapsuleViewModel) {
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 40.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
@@ -713,9 +713,16 @@ private val APP_ICON_CACHE = android.util.LruCache<String, ImageBitmap>(96)
 // ---------------------------------------------------------------- 电池页
 
 @Composable
-fun GeekBatteryScreen(state: MonitorState?, vm: CapsuleViewModel) {
+fun GeekBatteryScreen(
+    state: MonitorState?,
+    vm: CapsuleViewModel,
+    onSecondaryPageChange: (Boolean) -> Unit = {}
+) {
     val geek by vm.geek.collectAsStateWithLifecycle()
     var showSessions by remember { mutableStateOf(false) }
+    // 充放电会话历史属于二级页：进入时隐藏底栏，返回电池页后恢复。
+    LaunchedEffect(showSessions) { onSecondaryPageChange(showSessions) }
+    DisposableEffect(Unit) { onDispose { onSecondaryPageChange(false) } }
     LaunchedEffect(Unit) {
         while (true) {
             vm.refreshGeek()
@@ -739,7 +746,7 @@ fun GeekBatteryScreen(state: MonitorState?, vm: CapsuleViewModel) {
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 40.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
@@ -990,7 +997,7 @@ private fun SessionHistoryScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 40.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
@@ -1177,7 +1184,7 @@ fun GeekOverlayScreen(state: MonitorState?, vm: CapsuleViewModel) {
     val enabled = settings.metricOverlayEnabled
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 40.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {

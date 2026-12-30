@@ -1,6 +1,11 @@
 package com.capsulepal.app.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -130,14 +135,16 @@ fun Task.toDraft(): TaskDraft = TaskDraft(
     fromTemplate = fromTemplate,
     groupId = groupId,
     planId = planId,
-    kind = kind
+    kind = kind,
+    permanent = permanent
 )
 
 fun newTaskDraft(
     date: LocalDate,
     category: TaskCategory = TaskCategory.ROUTINE,
     planId: Long = 0L,
-    kind: TaskKind = TaskKind.NORMAL
+    kind: TaskKind = TaskKind.NORMAL,
+    permanent: Boolean = false
 ): TaskDraft {
     val now = java.time.LocalDateTime.now().withSecond(0).withNano(0)
     val rounded = now.plusMinutes(((5 - now.minute % 5) % 5).toLong())
@@ -150,7 +157,8 @@ fun newTaskDraft(
         prepareMinutes = 0,
         category = category,
         planId = planId,
-        kind = kind
+        kind = kind,
+        permanent = permanent
     )
 }
 
@@ -184,13 +192,17 @@ fun TaskEditorSheet(
     var date by remember { mutableStateOf(initial.date) }
     var hour by remember { mutableIntStateOf(initial.startTime.hour) }
     var minute by remember { mutableIntStateOf(initial.startTime.minute) }
-    var duration by remember { mutableIntStateOf(initial.durationMinutes) }
+    // 常驻待办存库时没有时长（0）；切回普通待办时给一个合理的默认时长。
+    var duration by remember {
+        mutableIntStateOf(if (initial.durationMinutes > 0) initial.durationMinutes else 5)
+    }
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
     var prepare by remember { mutableIntStateOf(initial.prepareMinutes) }
     var category by remember { mutableStateOf(initial.category) }
     var groupId by remember { mutableStateOf(initial.groupId) }
     var planId by remember { mutableStateOf(initial.planId) }
+    var permanent by remember { mutableStateOf(initial.permanent) }
     var customCategoryName by remember { mutableStateOf(initial.customCategory) }
     var saveCustomPermanently by remember { mutableStateOf(false) }
     val entries = remember(categoryLayout, initial.customCategory) {
@@ -482,25 +494,43 @@ fun TaskEditorSheet(
                 ) {
                     ChoiceChip(
                         text = "今天",
-                        selected = date == LocalDate.now(),
-                        onClick = { date = LocalDate.now() }
+                        selected = !permanent && date == LocalDate.now(),
+                        onClick = {
+                            permanent = false
+                            date = LocalDate.now()
+                        }
                     )
                     ChoiceChip(
                         text = "明天",
-                        selected = date == LocalDate.now().plusDays(1),
-                        onClick = { date = LocalDate.now().plusDays(1) }
+                        selected = !permanent && date == LocalDate.now().plusDays(1),
+                        onClick = {
+                            permanent = false
+                            date = LocalDate.now().plusDays(1)
+                        }
                     )
                     val onQuickDay = date == LocalDate.now() || date == LocalDate.now().plusDays(1)
                     ChoiceChip(
                         text = if (onQuickDay) "日历" else "${date.monthValue} 月 ${date.dayOfMonth} 日",
-                        selected = !onQuickDay,
+                        selected = !permanent && !onQuickDay,
                         onClick = {
+                            permanent = false
                             datePickerState.selectedDateMillis = date.toEpochDay() * 86_400_000L
                             showCalendar = true
                         }
                     )
+                    ChoiceChip(
+                        text = "常驻",
+                        selected = permanent,
+                        onClick = { permanent = true }
+                    )
                 }
 
+                AnimatedVisibility(
+                    visible = !permanent,
+                    enter = fadeIn(tween(180)) + expandVertically(tween(240)),
+                    exit = fadeOut(tween(120)) + shrinkVertically(tween(200))
+                ) {
+                    Column {
                 Spacer(Modifier.height(18.dp))
                 FieldLabel("开始时间")
                 TimeStepper(
@@ -637,6 +667,8 @@ fun TaskEditorSheet(
                                 }
                             )
                         }
+                    }
+                }
                     }
                 }
 
@@ -796,7 +828,7 @@ fun TaskEditorSheet(
                             }
                         }
                     }
-                } else if (planContext.isPeriod) {
+                } else if (planContext.isPeriod && !permanent) {
                     val range = buildString {
                         append("计划区间：")
                         planContext.startDate?.let { append("${it.monthValue}/${it.dayOfMonth} 起") }
@@ -843,6 +875,14 @@ fun TaskEditorSheet(
                             }
                         )
                     }
+                }
+                if (permanent && repeat != RepeatRule.ONCE) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "常驻待办完成后会按「${repeat.label}」自动回到待完成，跳过也算本次已结算。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
                 if (repeat == RepeatRule.CONSECUTIVE) {
                     Spacer(Modifier.height(10.dp))
@@ -919,7 +959,7 @@ fun TaskEditorSheet(
                             }
                         )
                     }
-                    if (planContext?.targetDate != null) {
+                    if (planContext?.targetDate != null && !permanent) {
                         Spacer(Modifier.height(6.dp))
                         Text(
                             text = "计划结束日 ${planContext.targetDate!!.monthValue}/" +
@@ -955,7 +995,7 @@ fun TaskEditorSheet(
                         )
                     }
                 }
-                if (repeat != RepeatRule.ONCE && repeat != RepeatRule.CONSECUTIVE) {
+                if (!permanent && repeat != RepeatRule.ONCE && repeat != RepeatRule.CONSECUTIVE) {
                     Spacer(Modifier.height(12.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -977,8 +1017,8 @@ fun TaskEditorSheet(
                     }
                 }
 
-                // 只有时长大于 5 分钟（不含 5 分钟整）才允许创建步骤。
-                if (duration > 5 || steps.isNotEmpty()) {
+                // 常驻待办没有时长限制，始终可以添加步骤；普通待办只有时长大于 5 分钟才允许。
+                if (permanent || duration > 5 || steps.isNotEmpty()) {
                     Spacer(Modifier.height(18.dp))
                     FieldLabel("步骤（可选）")
                     Text(
@@ -1095,10 +1135,14 @@ fun TaskEditorSheet(
                         }
                     }
                 }
-                    if (duration > 5) {
+                    if (permanent || duration > 5) {
                         TextButton(
                             onClick = {
-                                val remaining = duration - steps.sumOf { it.durationMinutes }
+                                val remaining = if (permanent) {
+                                    Int.MAX_VALUE
+                                } else {
+                                    duration - steps.sumOf { it.durationMinutes }
+                                }
                                 if (remaining <= 0) {
                                     Toast.makeText(
                                         context,
@@ -1106,7 +1150,11 @@ fun TaskEditorSheet(
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 } else {
-                                    val default = if (steps.isEmpty()) 5 else minOf(5, remaining)
+                                    val default = if (permanent || steps.isEmpty()) {
+                                        5
+                                    } else {
+                                        minOf(5, remaining)
+                                    }
                                     steps.add(
                                         TaskStepDraft(title = "", durationMinutes = default)
                                     )
@@ -1163,6 +1211,7 @@ fun TaskEditorSheet(
                         val windowStart = planContext?.startDate
                         val windowEnd = planContext?.targetDate
                         val savedDate = when {
+                            permanent -> date
                             windowStart != null && date.isBefore(windowStart) -> windowStart
                             windowEnd != null && date.isAfter(windowEnd) -> windowEnd
                             else -> date
@@ -1173,8 +1222,8 @@ fun TaskEditorSheet(
                                 shortTitle = shortTitle.trim(),
                                 date = savedDate,
                                 startTime = LocalTime.of(hour, minute),
-                                durationMinutes = duration,
-                                prepareMinutes = prepare,
+                                durationMinutes = if (permanent) 0 else duration,
+                                prepareMinutes = if (permanent) 0 else prepare,
                                 category = category,
                                 customCategory = if (category == TaskCategory.CUSTOM) {
                                     customCategoryName.trim()
@@ -1197,8 +1246,9 @@ fun TaskEditorSheet(
                                     emptySet()
                                 },
                                 repeatCount = if (repeat == RepeatRule.CONSECUTIVE) repeatCount else 0,
-                                skipHolidays = (repeat == RepeatRule.DAILY ||
-                                    repeat == RepeatRule.WEEKLY) && skipHolidays
+                                skipHolidays = !permanent && (repeat == RepeatRule.DAILY ||
+                                    repeat == RepeatRule.WEEKLY) && skipHolidays,
+                                permanent = permanent
                             )
                         )
                     },
@@ -1234,16 +1284,25 @@ fun TaskEditorSheet(
     }
 
     if (confirmDelete) {
-        val repeating = initial.repeat != RepeatRule.ONCE
+        val repeating = !initial.permanent && initial.repeat != RepeatRule.ONCE
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text(if (repeating) "删除这个重复待办？" else "删除这件事？") },
+            title = {
+                Text(
+                    when {
+                        initial.permanent -> "删除这个常驻待办？"
+                        repeating -> "删除这个重复待办？"
+                        else -> "删除这件事？"
+                    }
+                )
+            },
             text = {
                 Text(
-                    if (repeating) {
-                        "「删除当天」只移除这一天；「删除全部」移除这一天及之后的全部实例，更早的记录会保留。"
-                    } else {
-                        "删掉后不会影响伙伴的成长记录。"
+                    when {
+                        initial.permanent -> "删除后它不会再回来，也不会影响伙伴的成长记录。"
+                        repeating ->
+                            "「删除当天」只移除这一天；「删除全部」移除这一天及之后的全部实例，更早的记录会保留。"
+                        else -> "删掉后不会影响伙伴的成长记录。"
                     }
                 )
             },
@@ -1353,7 +1412,11 @@ fun TaskEditorSheet(
                                         val others = steps.indices
                                             .filter { it != index }
                                             .sumOf { steps[it].durationMinutes }
-                                        val maxForStep = (duration - others).coerceAtLeast(0)
+                                        val maxForStep = if (permanent) {
+                                            600
+                                        } else {
+                                            (duration - others).coerceAtLeast(0)
+                                        }
                                         steps[index] = steps[index].copy(
                                             durationMinutes = value.coerceIn(0, maxForStep)
                                         )

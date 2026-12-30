@@ -49,8 +49,16 @@ fun repeatPlanStats(tasks: List<Task>, today: LocalDate = LocalDate.now()): Repe
     val done = tasks.filter { it.status == TaskStatus.COMPLETED }
     if (done.isEmpty()) return RepeatPlanStats()
     val weekStart = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-    val thisWeek = done.count { !it.date.isBefore(weekStart) && !it.date.isAfter(today) }
-    val doneDays = done.map { it.date }.toSet()
+    // 常驻待办按结算日期计入，普通待办按安排日期计入。
+    val doneDates = done.map { task ->
+        if (task.permanent) {
+            LocalDate.ofEpochDay(PermanentTodoRules.resolvedDay(task))
+        } else {
+            task.date
+        }
+    }
+    val thisWeek = doneDates.count { !it.isBefore(weekStart) && !it.isAfter(today) }
+    val doneDays = doneDates.toSet()
     // 连续天数从今天（或昨天）往回数；中间断一天就归零。
     var cursor = when {
         today in doneDays -> today
@@ -94,7 +102,11 @@ data class SummaryStats(
     val skipped: Int = 0,
     val open: Int = 0,
     val categories: List<SummaryCategory> = emptyList(),
-    val trend: List<SummaryTrendPoint> = emptyList()
+    val trend: List<SummaryTrendPoint> = emptyList(),
+    /** 常驻待办：待完成条数（不进入按日期的时间范围统计）。 */
+    val permanentOpen: Int = 0,
+    /** 常驻待办总数（含长期停留在已完成的）。 */
+    val permanentTotal: Int = 0
 ) {
     val total: Int get() = completed + skipped + open
     /** 完成率 = 完成 / 全部待办（含未完成与跳过）。 */
@@ -129,7 +141,13 @@ object SummaryCalculator {
 
     fun summarize(tasks: List<Task>, range: SummaryRange, anchor: LocalDate): SummaryStats {
         val (start, end) = bounds(range, anchor)
-        val inRange = tasks.filter { !it.date.isBefore(start) && !it.date.isAfter(end) }
+        // 常驻待办按完成/跳过当天归属；尚未结算的常驻待办没有日期，不进入时间范围分桶。
+        val dated = tasks.mapNotNull { task ->
+            PermanentTodoRules.summaryDate(task)?.let { task to it }
+        }
+        val inRange = dated
+            .filter { (_, date) -> !date.isBefore(start) && !date.isAfter(end) }
+            .map { it.first }
         val categories = inRange
             .groupBy { it.category to it.displayCategory() }
             .map { (key, group) ->
@@ -151,7 +169,9 @@ object SummaryCalculator {
             skipped = inRange.count { it.status == TaskStatus.SKIPPED },
             open = inRange.count { it.isOpen },
             categories = categories,
-            trend = trendFor(tasks, range, start, end)
+            trend = trendFor(dated, range, start, end),
+            permanentOpen = tasks.count { it.permanent && it.isOpen },
+            permanentTotal = tasks.count { it.permanent }
         )
     }
 
@@ -160,18 +180,18 @@ object SummaryCalculator {
      * 标签只保留能在一屏内看清的最短信息。
      */
     private fun trendFor(
-        tasks: List<Task>,
+        dated: List<Pair<Task, LocalDate>>,
         range: SummaryRange,
         start: LocalDate,
         end: LocalDate
     ): List<SummaryTrendPoint> = when (range) {
         SummaryRange.DAY -> (6 downTo 0).map { back ->
             val day = end.minusDays(back.toLong())
-            trendPoint(tasks, day, day, "${day.monthValue}/${day.dayOfMonth}")
+            trendPoint(dated, day, day, "${day.monthValue}/${day.dayOfMonth}")
         }
         SummaryRange.WEEK -> (0..6).map { offset ->
             val day = start.plusDays(offset.toLong())
-            trendPoint(tasks, day, day, weekdayLabel(day.dayOfWeek))
+            trendPoint(dated, day, day, weekdayLabel(day.dayOfWeek))
         }
         SummaryRange.MONTH -> buildList {
             var cursor = start
@@ -182,24 +202,26 @@ object SummaryCalculator {
                 } else {
                     "${cursor.dayOfMonth}-${segmentEnd.dayOfMonth}"
                 }
-                add(trendPoint(tasks, cursor, segmentEnd, label))
+                add(trendPoint(dated, cursor, segmentEnd, label))
                 cursor = segmentEnd.plusDays(1)
             }
         }
         SummaryRange.YEAR -> (1..12).map { month ->
             val monthStart = start.withMonth(month).withDayOfMonth(1)
             val monthEnd = YearMonth.from(monthStart).atEndOfMonth()
-            trendPoint(tasks, monthStart, monthEnd, "$month")
+            trendPoint(dated, monthStart, monthEnd, "$month")
         }
     }
 
     private fun trendPoint(
-        tasks: List<Task>,
+        dated: List<Pair<Task, LocalDate>>,
         from: LocalDate,
         to: LocalDate,
         label: String
     ): SummaryTrendPoint {
-        val bucket = tasks.filter { !it.date.isBefore(from) && !it.date.isAfter(to) }
+        val bucket = dated
+            .filter { (_, date) -> !date.isBefore(from) && !date.isAfter(to) }
+            .map { it.first }
         return SummaryTrendPoint(
             label = label,
             completed = bucket.count { it.status == TaskStatus.COMPLETED },

@@ -88,6 +88,7 @@ class SettingsRepository(context: Context) {
                     )
                 }.getOrDefault(OverduePolicy.MARK_DONE),
                 hideFinishedAfterDay = prefs[Keys.HIDE_FINISHED_AFTER_DAY] ?: true,
+                permanentSectionEnabled = prefs[Keys.PERMANENT_SECTION_ENABLED] ?: true,
                 version = CapsuleVersion.fromName(prefs[Keys.VERSION]),
                 lastNonGeekVersion = CapsuleVersion.fromName(prefs[Keys.LAST_NON_GEEK_VERSION])
                     .takeIf { !it.isGeek && it.showTodoPage } ?: CapsuleVersion.FULL,
@@ -246,6 +247,10 @@ class SettingsRepository(context: Context) {
 
     suspend fun setHideFinishedAfterDay(enabled: Boolean) {
         dataStore.edit { it[Keys.HIDE_FINISHED_AFTER_DAY] = enabled }
+    }
+
+    suspend fun setPermanentSectionEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.PERMANENT_SECTION_ENABLED] = enabled }
     }
 
     /**
@@ -495,6 +500,9 @@ class SettingsRepository(context: Context) {
         /** 已完成 / 已跳过的待办是否从次日起隐藏。 */
         val HIDE_FINISHED_AFTER_DAY = booleanPreferencesKey("hide_finished_after_day")
 
+        /** 待办页是否显示常驻待办区与创建入口。 */
+        val PERMANENT_SECTION_ENABLED = booleanPreferencesKey("permanent_section_enabled")
+
         /** 当前版本（CapsuleVersion.name）；版本本身不进备份。 */
         val VERSION = stringPreferencesKey("capsule_version")
 
@@ -559,6 +567,7 @@ class SettingsRepository(context: Context) {
             prefs[Keys.TODO_RANGE_DAYS] = settings.todoCustomRangeDays
             prefs[Keys.OVERDUE_POLICY] = settings.overduePolicy.name
             prefs[Keys.HIDE_FINISHED_AFTER_DAY] = settings.hideFinishedAfterDay
+            prefs[Keys.PERMANENT_SECTION_ENABLED] = settings.permanentSectionEnabled
             prefs[Keys.METRIC_OVERLAY_ENABLED] = settings.metricOverlayEnabled
             prefs[Keys.METRIC_OVERLAY_ALPHA] = settings.metricOverlayAlphaSafe
             prefs[Keys.METRIC_OVERLAY_SCALE] = settings.metricOverlayScaleSafe

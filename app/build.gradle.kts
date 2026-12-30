@@ -23,8 +23,8 @@ android {
         applicationId = "com.capsulepal.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 149
-        versionName = "1.3.1"
+        versionCode = 153
+        versionName = "1.3.3"
         vectorDrawables { useSupportLibrary = true }
     }
 
@@ -112,6 +112,9 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
     implementation("cn.6tail:lunar:1.7.8")
+
+    // 悬浮底栏的背景模糊（Apache-2.0）；配合 dev.liquidtab / com.qyin.liquidglass 使用。
+    implementation("dev.chrisbanes.haze:haze:1.6.10")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

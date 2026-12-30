@@ -93,6 +93,22 @@ private val openSourceEntries = listOf(
         license = "MIT",
         notice = "Copyright © 6tail. 依据 MIT License 授权使用，可自由使用、修改与分发，" +
             "需保留版权与许可声明；按「现状」提供，不附带任何担保。许可证全文见 https://opensource.org/licenses/MIT"
+    ),
+    OpenSourceEntry(
+        name = "Haze",
+        usage = "悬浮底栏的背景模糊（1.6.10）",
+        license = "Apache-2.0",
+        notice = "Copyright © 2024 Chris Banes. 依据 Apache License 2.0 授权使用；" +
+            "按「现状」提供，不附带任何明示或暗示担保。许可证全文见 https://www.apache.org/licenses/LICENSE-2.0 ，" +
+            "项目地址 https://github.com/chrisbanes/haze"
+    ),
+    OpenSourceEntry(
+        name = "青音液态玻璃 Qyin Liquid Glass（运动曲线）",
+        usage = "悬浮底栏选中胶囊的弹簧与连续镜片运动（移植自 GlassMotion / GlassStyle）",
+        license = "MIT",
+        notice = "Copyright © 2026 Qyin24. 依据 MIT License 授权使用，可自由使用、修改与分发，" +
+            "需保留版权与许可声明；按「现状」提供，不附带任何担保。许可证全文见 https://opensource.org/licenses/MIT ，" +
+            "许可文件随源码保留在 com/qyin/liquidglass/LICENSE-MIT"
     )
 )
 
